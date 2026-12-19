@@ -60,9 +60,10 @@ foreach($mode in 'Play','Check','Restore','SelfTest','VerifyInstall'){
  $name=if($mode -eq 'Play'){'PlayVR'}else{$mode}
  '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$name.cmd" -Encoding ascii
 }
+& "$PSScriptRoot\appearance\Install.ps1" -Target $stage -Auto
 & "$stage\Profile.ps1" -Mode Check
 & "$stage\Profile.ps1" -Mode SelfTest
 if(Test-Path -LiteralPath $Target){throw 'Destination already exists'}
 [IO.Directory]::Move($stage,$Target)
-Write-Host "Ready $Target\PlayVR.cmd"
+Write-Host "Ready $Target\PlayVR.cmd   $Target\Appearance.cmd"
 Write-Host "The build folder can now be removed manually: $work"

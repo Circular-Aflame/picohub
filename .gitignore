@@ -19,3 +19,5 @@
 *.ini
 .env*
 VR-Status.txt
+!/games/dd2/appearance/Megumin.ini
+/games/dd2/appearance/downloads/

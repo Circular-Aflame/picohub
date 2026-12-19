@@ -1,6 +1,12 @@
 # 龙之信条 2 · 两人联机 VR
 
-**0.1.0-rc.2 · Joint v8**　联机使用 DD2gether Alpha 0.33.8，VR 使用 DD2VR beta70 及本项目的增量修改。已安装的玩家只需打开 **PlayVR.cmd**，它会自动备份、切换环境并启动独立的 DD2gether 窗口。请保留脚本窗口，别从 Steam 另开一次游戏，也别点 Fix all 或禁用所有模组。
+**0.1.0-rc.3 · Joint v8**　联机使用 DD2gether Alpha 0.33.8，VR 使用 DD2VR beta70 及本项目的增量修改。已安装的玩家只需打开 **PlayVR.cmd**，它会自动备份、切换环境并启动独立的 DD2gether 窗口。请保留脚本窗口，别从 Steam 另开一次游戏，也别点 Fix all 或禁用所有模组。
+
+## 自动捏脸与外观分享
+
+[角色预设安装说明和参考图](https://github.com/Circular-Aflame/picohub/tree/main/games/dd2/appearance) · [Character Manager 1.3.2](https://www.nexusmods.com/dragonsdogma2/mods/1529?tab=files) · [_ScriptCore](https://www.nexusmods.com/dragonsdogma2/mods/30?tab=files)
+
+新安装会本地编译角色面板。需要保存和加载 JSON 时，将上述原包放入用户 Downloads 或仓库 games/dd2/appearance/downloads 后安装。已有联机包直接运行仓库的 **games/dd2/SetupAppearance.cmd**，不用重建联机档。之后从安装目录 **Appearance.cmd** 打开面板。首次创建可用 F8 套用固定参数，F9 停止。已拿到外观 JSON 时直接在编辑器用 CharacterManager 加载，跳过滑杆。联机开局流程不变。
 
 ## 第一次一起开新档
 
@@ -33,7 +39,7 @@
 
 ## 安装
 
-**简易安装**　准备好上面的依赖后，双击 games\dd2\Setup.cmd。自动检测唯一的 Steam 游戏和存档目录。若编译工具没放在 C:\Tools\w64devkit，请粘贴解压后目录。成功后只用游戏同级的 PicoHub-DD2\PlayVR.cmd。安装器不会自动启动游戏。多账户或已有同名安装时按下方方式指定路径和新的安装位置。
+**简易安装**　准备好上面的依赖后，双击 games\dd2\Setup.cmd。自动检测唯一的 Steam 游戏和存档目录。若编译工具没放在 C:\Tools\w64devkit，请粘贴解压后目录。成功后可用游戏同级的 PicoHub-DD2\PlayVR.cmd。安装器不会自动启动游戏。多账户或已有同名安装时按下方方式指定路径和新的安装位置。
 
 ### 手动安装
 
