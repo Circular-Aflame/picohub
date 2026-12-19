@@ -1,5 +1,6 @@
 param([ValidateSet('Play','Restore','Check','SelfTest','VerifyInstall')][string]$Mode='Check',[switch]$VR)
 $VR=$true
+$env:PSModulePath="$PSHOME\Modules;"+$env:PSModulePath
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
@@ -67,9 +68,26 @@ function Test-CoopFiles([string]$at) {
     $manifest="$launcher\payload\payload_manifest.json"
     if((Get-ProfileHash $manifest) -ne '5FCB14E2D820109B825B3B47641957F5764E8A42BB256243DCEDBB66AC208507'){throw '联机安装清单已变更。'}
     $m=Get-Content -LiteralPath $manifest -Raw|ConvertFrom-Json
+    # DD2gether parks exactly these two scripts together during solo character creation.
+    # Leave the switch to DD2gether. Do not activate co-op in a solo save.
+    $pair=@('reframework/autorun/coop_controller.lua','reframework/autorun/coop_tick_toggles.lua')
+    $parked=0
     foreach($e in $m.files){
-        if((Get-ProfileHash (Join-Path $at $e.path)) -ne $e.sha256){throw "联机文件有变动。 $($e.path)"}
+        $file=Join-Path $at $e.path
+        if($e.path -in $pair){
+            $off=Join-Path $at ($e.path.Replace('/autorun/','/autorun_dd2gether_off/'))
+            if(Test-Path -LiteralPath $off){
+                if(Test-Path -LiteralPath $file){throw "联机脚本有重复副本。 $($e.path)"}
+                Assert-PlainPath (Split-Path -Parent $off)
+                Assert-PlainPath $off
+                $file=$off
+                $parked++
+            }
+        }
+        if((Get-ProfileHash $file) -ne $e.sha256){throw "联机文件有变动。 $($e.path)"}
     }
+    if($parked -eq 1){throw '联机脚本状态不一致，已停止。'}
+    if($parked -eq 2){Write-Host '检测到建角模式，两个联机脚本已校验。进入战役时由 DD2gether 切换，请勿手动复制脚本。'}
     if((Get-ProfileHash "$at\dinput8.dll") -ne '14F4D6FD65218F850F39781FB53FB07BA28DA6601C1954529098B91608E6AE88'){throw '联机版 REFramework 校验失败。'}
 }
 function Test-DD2VR([string]$at){

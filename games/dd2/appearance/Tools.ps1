@@ -142,6 +142,8 @@ function Build-Panel([string]$Stage){
     }
     & $compiler /nologo /optimize+ /target:winexe "/out:$Stage\DD2Preset.exe" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Face.cs"
     if($LASTEXITCODE){throw '无法编译 DD2Preset.exe'}
-    $test=Start-Process -FilePath "$Stage\DD2Preset.exe" -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+    # The IME can launch long-lived helper processes. Only wait for the actual panel.
+    $test=Start-Process -FilePath "$Stage\DD2Preset.exe" -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
+    if(!$test.WaitForExit(60000)){throw "面板自检超时，详见 $Stage\test.log"}
     if($test.ExitCode){throw "面板自检未通过，详见 $Stage\test.log"}
 }

@@ -12,6 +12,12 @@ try{
     if($LASTEXITCODE){throw 'Compile failed'}
     & "$work\test.exe"
     if($LASTEXITCODE){throw 'Camera or layout tests failed'}
+    $objects=@('MenuHighlight','scan','safetyhook','Zydis'|ForEach-Object{Join-Path $Build "$_.o"})
+    & "$Toolchain\bin\g++.exe" -std=c++23 -O2 -static "-I$src" "$PSScriptRoot\Fixture.cpp" "$PSScriptRoot\Fixture.S" @objects -o "$work\menu.exe"
+    if($LASTEXITCODE){throw 'Menu test compile failed'}
+    & "$work\menu.exe"
+    if($LASTEXITCODE){throw 'Menu coordinate test failed'}
+    & "$PSScriptRoot\Parked.ps1" -Build $Build
     . "$pkg\SessionReport.ps1"
     $hostLog=Read-VREvidence @('Holoport: Joint v8') @('[quest_sync] status role=host ready=true stage=host_sending world=1 rx_packets=0')
     $clientLog=Read-VREvidence @() @('[quest_sync] status role=guest ready=true stage=guest_processing world=1 rx_packets=7','[quest_sync] Applied host dialogue: talk=1 result=3')

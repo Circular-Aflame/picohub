@@ -140,13 +140,13 @@ class Face:Form{
         native.Text=mode==2?"已识别 Megumin.json 的五组外观数据。进入详细编辑，按 Insert 后选 CharacterManager → Megumin → Load。":
             mode==3?"Megumin.json 暂时无法读取或数据不全。请先备份并检查文件，不要覆盖。":
             mode==1?"首次保存外观    退回能看到「完成」的页面，按 Insert → Script Generated UI → CharacterManager。\n在保存框填 Megumin，点 Save。下次进入详细编辑就能选它并点 Load。":
-            "可用 F8 套用滑杆。要保存和加载外观 JSON，请先运行仓库内的 SetupAppearance.cmd 安装 Character Manager。";
+            "可用 F3 套用滑杆。要保存和加载外观 JSON，请先运行仓库内的 SetupAppearance.cmd 安装 Character Manager。";
         step1.Text=mode==2?"01    进入详细编辑":"01    继续创建角色";
         tip1.Text=mode==2?"选择人类女性，打开详细编辑。已有 JSON，可以跳过自动调滑杆。":"在 Save Management 新建或继续角色。选默认人类女性，打开详细编辑。";
         step2.Text=mode==2?"02    打开 CharacterManager":"02    核对默认起点";
         tip2.Text=mode==2?"按 Insert，在 Script Generated UI 下展开 CharacterManager，点 Refresh。":"身高 160、头型 17、发型 3。不同就先别运行。使用默认键鼠绑定，切换到英文输入。";
-        step3.Text=mode==2?"03    直接加载外观":"03    在游戏里按 F8";
-        tip3.Text=mode==2?"选中 Megumin，点 Load。检查外观后手动确认，职业和姓名仍需另选。":"点下方准备按钮，再回到最左列「身体」。按 F8 后松手，约 2 分半。按 F9 或切窗停止。";
+        step3.Text=mode==2?"03    直接加载外观":"03    在游戏里按 F3";
+        tip3.Text=mode==2?"选中 Megumin，点 Load。检查外观后手动确认，职业和姓名仍需另选。":"点下方准备按钮，再回到最左列「身体」。按 F3 后松手，约 2 分半。按 F5 或切窗停止。";
         state.Text=mode==2?"已切换为 JSON 模式。请在游戏内加载并确认实际效果。":mode==3?"检测到异常预设，已暂停自动调节。":"工具不会识别游戏菜单，应用时请留意滑杆是否错位。";
     }
     void Arm(){
@@ -159,28 +159,28 @@ class Face:Form{
             }
         }
         if(busy||armed){stop=true;armed=false;state.Text="已取消。重新应用前请还原默认外观。";arm.Text="准备套用预设";return;}
-        plan=LoadPlan();armed=true;stop=false;held=Down(119);
+        plan=LoadPlan();armed=true;stop=false;held=Down(114);
         arm.Text="取消准备";
-        state.Text="已就绪。请在 DD2 详细编辑最左列选中「身体」，核对默认值后按 F8。";
+        state.Text="已就绪。请在 DD2 详细编辑最左列选中「身体」，核对默认值后按 F3。";
     }
     async void Tick(){
         if(busy){
-            if(Down(120))stop=true;
-            state.Text="正在调整外观   "+(100*done/plan.Length)+"%     ·     F9 停止，切换窗口也会停止";return;
+            if(Down(116))stop=true;
+            state.Text="正在调整外观   "+(100*done/plan.Length)+"%     ·     F5 停止，切换窗口也会停止";return;
         }
         if(DateTime.UtcNow.Ticks>refreshAt){RefreshCM();refreshAt=DateTime.UtcNow.AddSeconds(2).Ticks;}
         if(!armed)return;
-        if(Down(120)){Arm();return;}
-        bool now=Down(119);bool pressed=now&&!held;held=now;
+        if(Down(116)){Arm();return;}
+        bool now=Down(114);bool pressed=now&&!held;held=now;
         if(!pressed)return; RefreshCM();if(!armed)return;
         IntPtr h;int id;
         if(!CheckGame(out h,out id)){state.Text="未发送按键。请用本安装的 PlayVR 启动 DD2 4.2 并切到捏脸界面。";return;}
         armed=false;busy=true;done=0;arm.Text="停止调整";open.Enabled=false;
         try{
-            Func<bool> safe=()=>!stop&&Target(h,id)&&!Down(120)&&!Down(16)&&!Down(17)&&!Down(18)&&!Down(1)&&!Down(2);
+            Func<bool> safe=()=>!stop&&Target(h,id)&&!Down(116)&&!Down(16)&&!Down(17)&&!Down(18)&&!Down(1)&&!Down(2);
             await Task.Run(()=>{
                 for(int i=0;i<30;i++){if(!safe())throw new OperationCanceledException();Thread.Sleep(30);}
-                if(Down(119))throw new OperationCanceledException();
+                if(Down(114))throw new OperationCanceledException();
                 Execute(plan,safe,k=>Send(k,safe),n=>done=n);
             });
             state.Text="请核对身高 162、头型 26、发型 31 和红瞳。满意后退回上一级，用下方步骤保存外观。";
@@ -205,8 +205,8 @@ class Face:Form{
         tip1=TextAt(544,189,394,48,"在 Save Management 新建或继续角色。选默认人类女性，打开详细编辑。",15,light);
         step2=TextAt(544,246,390,31,"02    核对默认起点",18,gold,true);
         tip2=TextAt(544,278,390,51,"身高 160、头型 17、发型 3。不同就先别运行。使用默认键鼠绑定，切换到英文输入。",15,light);
-        step3=TextAt(544,339,390,31,"03    在游戏里按 F8",18,gold,true);
-        tip3=TextAt(544,372,390,56,"点下方准备按钮，再回到最左列「身体」。按 F8 后松手，约 2 分半。按 F9 或切窗停止。",15,light);
+        step3=TextAt(544,339,390,31,"03    在游戏里按 F3",18,gold,true);
+        tip3=TextAt(544,372,390,56,"点下方准备按钮，再回到最左列「身体」。按 F3 后松手，约 2 分半。按 F5 或切窗停止。",15,light);
         TextAt(24,400,492,32,"仅自动调滑杆。职业、姓名及最终保存需在游戏内确认。",14,soft);
         open=ActionAt(24,451,190,"打开联机 VR",Launch);
         ActionAt(226,451,135,"复制名字",()=>{Clipboard.SetText("Megumin");state.Text="已复制 Megumin。";});

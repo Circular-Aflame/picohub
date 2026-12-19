@@ -1,12 +1,18 @@
 # 龙之信条 2 · 两人联机 VR
 
-**0.1.0-rc.3 · Joint v8**　联机使用 DD2gether Alpha 0.33.8，VR 使用 DD2VR beta70 及本项目的增量修改。已安装的玩家只需打开 **PlayVR.cmd**，它会自动备份、切换环境并启动独立的 DD2gether 窗口。请保留脚本窗口，别从 Steam 另开一次游戏，也别点 Fix all 或禁用所有模组。
+**0.1.0-rc.4 · Joint v8**　联机使用 DD2gether Alpha 0.33.8，VR 使用 DD2VR beta70 及本项目的增量修改。已安装的玩家只需打开 **PlayVR.cmd**，它会自动备份、切换环境并启动独立的 DD2gether 窗口。请保留脚本窗口，别从 Steam 另开一次游戏，也别点 Fix all 或禁用所有模组。
 
 ## 自动捏脸与外观分享
 
 [角色预设安装说明和参考图](https://github.com/Circular-Aflame/picohub/tree/main/games/dd2/appearance) · [Character Manager 1.3.2](https://www.nexusmods.com/dragonsdogma2/mods/1529?tab=files) · [_ScriptCore](https://www.nexusmods.com/dragonsdogma2/mods/30?tab=files)
 
-新安装会本地编译角色面板。需要保存和加载 JSON 时，将上述原包放入用户 Downloads 或仓库 games/dd2/appearance/downloads 后安装。已有联机包直接运行仓库的 **games/dd2/SetupAppearance.cmd**，不用重建联机档。之后从安装目录 **Appearance.cmd** 打开面板。首次创建可用 F8 套用固定参数，F9 停止。已拿到外观 JSON 时直接在编辑器用 CharacterManager 加载，跳过滑杆。联机开局流程不变。
+新安装会本地编译角色面板。需要保存和加载 JSON 时，将上述原包放入用户 Downloads 或仓库 games/dd2/appearance/downloads 后安装。已有联机包直接运行仓库的 **games/dd2/SetupAppearance.cmd**，不用重建联机档。之后从安装目录 **Appearance.cmd** 打开面板。首次创建可用 F3 套用固定参数，F5 停止。已拿到外观 JSON 时直接在编辑器用 CharacterManager 加载，跳过滑杆。联机开局流程不变。
+
+## 建角后打不开窗口或只看见小屏
+
+- 建新角色时，DD2gether 会暂时把两个联机脚本放进 autorun_dd2gether_off。RC.4 会校验原文件并让启动器管理开关。看到 Co-op OFF 可以继续选角色和战役。不要手动复制脚本。只有角色没有战役时，房主需创建战役，加入方选 Join a game。
+- 暂停和部分菜单会显示为平面。先回到游戏场景，确认头显显示的是 PC VR 串流。桌面镜像的小窗口不代表头显当前在 VR 模式。F9 回正，F6 切换临时平面模式，F8 循环切换渲染方式。仅在确认当前是 screen 时，才按三次 F8 回到 aer，每次等切换完成。可在游戏目录的 DD2VR/dd2vr.log 查看最新的 hotkey 和 xrhost 记录。
+- 高亮验证请检查暂停、对话、捏人确认页的首行、中间、末行。日志中的 MenuAlign: applied 表示已执行坐标修正，还需确认双眼实际选框和文字对齐。
 
 ## 第一次一起开新档
 
@@ -35,7 +41,7 @@
 - 先正常启动平面游戏并创建角色，再完全退出。已有其他模组时保留独立备份。初次联机建议与朋友用独立测试角色。
 - 安装 [PowerShell 7.2 或更新版](https://github.com/PowerShell/PowerShell/releases) 并确认 pwsh.exe 在 PATH 中。安装 PICO 互联，确认 PICO OpenXR 运行库存在。非默认位置可传 -Runtime 指向 picostreaming-openxr.json。
 - 下载 [w64devkit x64 2.12.0](https://github.com/skeeto/w64devkit/releases/download/v2.12.0/w64devkit-x64-2.12.0.7z.exe) 并解压。SHA-256 应为 1D4842404CC394B15E49978707E8995C8BA29DA366BCD2C34561381DDD556D5E。-Toolchain 指向包含 bin\g++.exe 的文件夹。
-- 预留游戏所在卷和临时目录空间。安装器从作者项目获取固定版本，核对五个压缩包后在本机编译。原始下载保存在本机 PicoHub\Cache，也可通过 -Cache 指定预先核对的缓存目录。编译目录在安装日志中列出。
+- 预留游戏所在卷和临时目录空间。安装器从作者项目获取固定版本，核对六个压缩包后在本机编译。原始下载保存在本机 PicoHub\Cache，也可通过 -Cache 指定预先核对的缓存目录。编译目录在安装日志中列出。
 
 ## 安装
 
