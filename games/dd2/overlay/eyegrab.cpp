@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <algorithm>
 #include "log.h"
+#include "Layout.h"
 
 extern std::wstring g_modDir, g_gameDir;
 extern volatile LONG g_gameColorSpace;
@@ -45,6 +46,7 @@ DWORD WINAPI Worker(LPVOID) {
     g_fence->Release();
     if(complete<g_value || complete==UINT64_MAX){
         LOGE("stereo readback unavailable, disabled until restart");
+        layout::tell(layout::Hint::PhotoFailed,3200);
         return 0;
     }
     bool ok = false;
@@ -103,6 +105,7 @@ DWORD WINAPI Worker(LPVOID) {
         if (ok) LOGI("screenshot: %ls (%u x %u%s)", path.c_str(), g_w, g_h, g_cs == 12 ? ", HDR tone mapped" : "");
         else LOGE("screenshot: could not write %ls", path.c_str());
     } else LOGE("screenshot: readback failed");
+    layout::tell(ok?layout::Hint::Photo:layout::Hint::PhotoFailed,3000);
     g_rb->Release();g_rb=nullptr;g_rbSize=0;InterlockedExchange(&g_busy,0);
     return 0;
 }
@@ -137,6 +140,6 @@ bool Record(ID3D12GraphicsCommandList* l, ID3D12Resource* bb, ID3D12Resource* ri
 void Submitted(ID3D12Fence* f, UINT64 v) {
     f->AddRef();g_fence = f; g_value = v;
     HANDLE t = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-    if(t)CloseHandle(t);else f->Release();
+    if(t)CloseHandle(t);else{f->Release();layout::tell(layout::Hint::PhotoFailed,3200);}
 }
 }  // namespace eyegrab

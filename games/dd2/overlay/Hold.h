@@ -11,22 +11,33 @@ struct Observation {
     bool active=false, valid=false, held=false, armed=false, settling=false;
     bool turnHeld=false, turnReady=false, turning=false, turnCut=false;
     bool hasRoot=false, stepCut=false, located=false;
+    bool airborne=false, pinned=false, guarded=false, repin=false;
+    Mat4 stable{};
+    double shoulderUntil=-1;
+    double groundedAt=-1;
     Vec3 startRoot{};
     double lastStep=0;
     layout::Item camera=layout::Profile{}.row[0];
+    float tilt=0;
+    bool centered=false,zoomCut=false;
     Vec3 root{}, anchor{}, native{}, lastBack{};
     Mat4 displayed{}, frozen{};
     double lastPush=0, lastTurn=0, previousTime=0, frameTime=0;
     // Decide before the FrameRecord is published. A single discontinuity
     // covers both axes so the AER compositor can wait for a matching pair.
-    bool begin(bool available,int sticks,double now,bool found,Vec3 origin) {
+    bool begin(bool available,int sticks,double now,bool found,Vec3 origin,int ground=-1) {
         if(!available){
-            bool release=held || turnHeld;
+            bool release=held || turnHeld || airborne;
             *this=Observation{};
             return release;
         }
         active=true;
-        camera=layout::read().values.row[layout::Camera];
+        auto config=layout::read();
+        auto next=config.values.row[layout::Camera];
+        zoomCut=valid && !held && !airborne && !turnHeld &&
+            (fabsf(camera.z-next.z)>.08f || centered!=config.values.centered ||
+             fabsf(tilt-config.values.tilt)>.5f);
+        camera=next;tilt=config.values.tilt;centered=config.values.centered;
         stepCut=false;
         if(!found)located=false;
         hasRoot=found;
@@ -34,6 +45,31 @@ struct Observation {
         frameTime=now;
         turnCut=false;
         const bool down=sticks&1, right=sticks&2;
+        // Use the actor's ground contact, not the jump button. A tap in a
+        // menu or a remapped button must never freeze the scene.
+        if(sticks&4)shoulderUntil=now+.35;
+        const bool wasGuarded=guarded;
+        if(found && valid && ground==0){
+            airborne=true; groundedAt=-1;
+        }else if(airborne){
+            if(groundedAt<0)groundedAt=now;
+            if(now-groundedAt>=.16 && (!settling || now-groundedAt>=.48)){
+                airborne=false;
+            }
+        }
+        guarded=airborne || now<shoulderUntil;
+        // Pin the game rig, never the tracked head or the individual eyes.
+        // Discard releases during actions rather than queueing a landing cut.
+        if((guarded || wasGuarded) && valid){
+            if(!wasGuarded){stable=displayed;pinned=true;}
+            if(!down){held=false;located=false;}
+            if(!guarded && held && found){
+                Vec3 d=root-startRoot;
+                if(!located || d.x*d.x+d.z*d.z>=camera.size*camera.size)startRoot=root;
+                located=true;
+            }
+        }
+        if(layout::open() || zoomCut)pinned=false;
         if(!down) armed=true;
         if(!right) turnReady=true;
         if(down && armed){
@@ -53,28 +89,29 @@ struct Observation {
             if(held && !down && now-lastPush<.160) return false;
             turnHeld=false;
             turnCut=true;
-            held=down && armed;
-            startRoot=root;located=found;lastStep=now;
+            pinned=false;repin=guarded;
+            if(!guarded){
+                held=down && armed;
+                startRoot=root;located=found;lastStep=now;
+            }
             return true;
         }
+        if(guarded || wasGuarded)return false;
+        if(pinned && found && Len(root-Col(stable,3))>camera.size+12.f)pinned=false;
         if(held && down && found){
             if(!located){startRoot=root;located=true;lastStep=now;}
-            Vec3 d=root-startRoot, toEye=root-anchor;
+            Vec3 d=root-startRoot;
             float travel=d.x*d.x+d.z*d.z;
-            // Cut sooner on a return toward the observer or a steep change
-            // in elevation. Do not synthesize stick release/repress events.
-            bool approaching=toEye.x*toEye.x+toEye.z*toEye.z<3.24f && travel>2.25f;
-            if((now-lastStep>=.45 || travel>100.f) &&
-               (travel>=camera.size*camera.size || fabsf(d.y)>=2.1f || approaching)){
-                startRoot=root;lastStep=now;stepCut=true;
+            if(travel>=camera.size*camera.size){
+                pinned=false;startRoot=root;lastStep=now;stepCut=true;
                 return true;
             }
         }
         if(held && now-lastPush>=.160 && (!settling || now-lastPush>=.480)){
-            held=false;
+            held=false;pinned=false;
             return true;
         }
-        return false;
+        return zoomCut;
     }
     void limitPullback(Mat4& base) const {
         // Previous outdoor samples: 5.21 at rest, 5.99 on takeoff.
@@ -95,18 +132,41 @@ struct Observation {
         // Reduce high angles while retaining DD2's yaw. Fade out shoulder
         // and positive distance offsets as a wall forces the camera in.
         float y=std::clamp(delta.y+camera.y,.95f,2.10f+camera.y)-delta.y;
-        float z=camera.z>0?camera.z*fade((arm-3.8f)/1.2f):std::max(camera.z,std::min(0.f,1.7f-arm));
+        float z=camera.z>0?camera.z*fade((arm-3.8f)/1.2f):std::max(camera.z,std::min(0.f,.75f-arm+pull));
         if(steep>0.f){
             float remaining=horizontal*horizontal+delta.y*delta.y-(delta.y+y)*(delta.y+y)-camera.x*camera.x;
             float goal=std::min(4.25f+camera.z,sqrtf(std::max(0.f,remaining)));
             z+=steep*std::max(0.f,goal-arm-z);
         }
-        Vec3 shift=Col(base,0)*camera.x+Vec3{0,y,0}+back*(z-pull);
-        SetCol(base,3,p+shift*weight,1.f);
+        Vec3 right=Col(base,0);
+        float side=centered?-Dot(delta,right):camera.x;
+        Vec3 shift=right*side+Vec3{0,y,0}+back*(z-pull);
+        Vec3 eye=p+shift*weight;
+        SetCol(base,3,eye,1.f);
+    }
+    void orbit(Mat4& base)const{
+        if(!hasRoot || tilt==0.f)return;
+        // Fixed user-selected elevation, never driven by character pitch.
+        // Rotate the arm and the virtual rig together about torso height.
+        Vec3 p=Col(base,3),u=Col(base,1),b=Col(base,2);
+        Vec3 delta=p-(root+Vec3{0,1.40f,0});
+        float z=Dot(delta,b),y=Dot(delta,u);
+        float fade=std::clamp((z-1.25f)/1.25f,0.f,1.f)*std::clamp((10.f-z)/2.f,0.f,1.f);
+        float t=tilt*.01745329252f*fade;
+        if(t<0 && z>0){
+            float radius=hypotf(z,y);
+            float floorAngle=asinf(std::clamp(-.55f/radius,-1.f,1.f));
+            t=std::min(0.f,std::max(t,floorAngle-atan2f(y,z)));
+        }
+        Vec3 up=u*cosf(t)-b*sinf(t),back=b*cosf(t)+u*sinf(t);
+        Vec3 shift=(up-u)*y+(back-b)*z;
+        SetCol(base,3,p+shift,1.f);
+        SetCol(base,1,up,0.f);SetCol(base,2,back,0.f);
     }
     void apply(Mat4& base) {
         if(!active) return;
         limitPullback(base);
+        orbit(base);
         double dt=frameTime-previousTime;
         settling=valid && dt>0 && Len(Col(base,3)-native)>.18*dt;
         turning=valid && dt>0 && Len(Col(base,2)-lastBack)>.05*dt;
@@ -116,10 +176,12 @@ struct Observation {
         // Keep the entire orbit together. The real head pose and both eye
         // offsets are still applied by DD2VR *after* this operation.
         if(turnHeld) base=frozen;
+        else if(pinned)base=stable;
         else if(held){
             if(turnCut || stepCut) anchor=native;
             SetCol(base,3,anchor,1.f);
         }
+        if(repin){stable=base;pinned=true;repin=false;}
         displayed=base;
         valid=true;
     }

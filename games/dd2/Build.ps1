@@ -27,7 +27,7 @@ $mh=(Get-ChildItem "$Work\mh" -Directory).FullName
 $xr=(Get-ChildItem "$Work\xr" -Directory).FullName
 $im="$src\..\third_party\imgui_full"
 $changes=Get-Content -LiteralPath "$PSScriptRoot\overlay\changes.json" -Raw|ConvertFrom-Json -AsHashtable
-foreach($unit in 'input','layers','panel','re','vr','xr'){
+foreach($unit in 'compositor','input','layers','panel','re','vr','xr'){
     $file="$unit.cpp"
     $rows=[Collections.Generic.List[string]]::new([string[]][IO.File]::ReadAllLines("$src\$file"))
     $edits=$changes[$file]
@@ -36,7 +36,7 @@ foreach($unit in 'input','layers','panel','re','vr','xr'){
     }
     [IO.File]::WriteAllLines("$src\$file",$rows)
 }
-foreach($file in 'Edit.h','Hold.h','Layout.h','eyegrab.cpp'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
+foreach($file in 'Edit.h','Hold.h','Layout.h','eyegrab.cpp','Cadence.h','Glyphs.h','Guide.h','PicoStart.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
 $oldPath=$env:PATH;$env:PATH="$cc;$oldPath"
 Push-Location $Work
 try{
@@ -62,7 +62,8 @@ try{
     & "$cc\strip.exe" dxgi.dll
     if($LASTEXITCODE){throw 'Strip failed'}
     $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Work\dxgi.dll"))
-    foreach($marker in 'PICO 1.1.46 size fix active','CameraLab verified','HUD2: paired capture'){
+    foreach($marker in 'PICO 1.1.46 size fix active','CameraLab verified','HUD2: paired capture','Holoport: Joint v8','Calm: detail mode','PICO startup:','Clear: confirmed DD2'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
+    if($text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}
 }finally{Pop-Location;$env:PATH=$oldPath}

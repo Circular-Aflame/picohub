@@ -4,17 +4,39 @@
 #include <cstdio>
 #include <string>
 #include <algorithm>
+#include "vrmath.h"
 namespace layout {
-enum Id { Camera, Map, Skills, Orders, Other, Pawn, Enemy, Dialogue, Count };
+enum Id { Camera, Map, Skills, Orders, Other, Pawn, Enemy, Dialogue, Interact, Count };
 inline const char* label(int id){
-    static const char* names[]={"Camera","Minimap","Skills","Orders","HP / HUD","Pawn tags","Enemy bars","Dialogue"};
+    static const char* names[]={"Camera","Minimap","Skills","Orders","HP / HUD","Pawn tags","Enemy HP","Dialogue","Interact"};
     return names[id];
 }
 inline bool plate(int id){return id==Pawn||id==Enemy;}
-inline float pivotX(int id){return id==Map?-.78f:id==Skills?.72f:id==Orders?-.70f:0.f;}
-inline float pivotY(int id){return id==Map?-.64f:id==Skills?-.66f:id==Other?-.86f:id==Dialogue?-.49f:0.f;}
+// Unknown views include selection rectangles drawn separately from text.
+// Only move confirmed gameplay groups out of the shared native canvas.
+inline bool statusHud(const std::string& id){
+    return id=="ui020901" || id=="ui021701" || id=="ui021902" || id=="ui022401";
+}
+struct MenuFlow {
+    bool flat=false;
+    int ticks=0;
+    bool update(bool enabled,bool paused){
+        if(!enabled){flat=false;ticks=0;return false;}
+        if(paused==flat)ticks=0;
+        else if(++ticks>=(paused?2:8)){flat=paused;ticks=0;}
+        return flat;
+    }
+};
+inline float pivotX(int id){return id==Map?-.7375f:id==Skills?.602f:id==Orders?-.61f:0.f;}
+inline float pivotY(int id){return id==Map?-.57037f:id==Skills?-.67f:id==Orders?-.885f:id==Other?-.86f:id==Dialogue?-.49f:0.f;}
 inline volatile LONG capture=0;
-struct Room {float x,y,z,yaw,hw,h,ox,oy; bool valid;};
+struct Room {
+    Vec3 origin{},eye{},look{};
+    float yaw=0,hw=.61f;
+    ULONGLONG time=0;
+    LONG generation=0;
+    bool valid=false;
+};
 inline Room room{};
 inline SRWLOCK roomLock=SRWLOCK_INIT;
 inline Room getRoom(){
@@ -26,29 +48,103 @@ inline void setRoom(Room r){
 struct Item { float x,y,z,size; };
 struct Profile {
     // Camera: offsets in metres and maximum walking interval in metres.
-    // Panels: offset in canvas half-extents, depth in metres, scale.
-    Item row[Count]={{.35f,-.18f,0,4.5f},{.10f,.09f,3.2f,1.f},
-        {-.10f,.09f,3.2f,1.f},{.08f,-.04f,3.2f,1.f},{0,0,3.2f,1.f},
-        {0,0,0,.68f},{0,0,0,.80f},{0,.20f,3.2f,1.f}};
+    // Windows use azimuth and elevation (radians), radius (m), size.
+    // Actor labels keep local offsets in metres.
+    Item row[Count]={{.78868f,.25080f,-1.64996f,15.f},{-.63565f,.49490f,6.f,2.f},
+        {-.65261f,.24675f,6.f,2.f},{-.39539f,.50156f,6.f,1.55144f},{-.64695f,.32769f,6.f,1.12118f},
+        {0,.50895f,0,.68f},{.10718f,.51434f,0,.80f},{.09958f,-.01225f,3.2f,1.f},{0,-.25f,3.2f,1.05f}};
+    float tilt=0.f;
+    bool centered=false;
+    int clear=2;
 };
+struct Surface { Vec3 center,right,up; };
+struct Tag {Vec3 anchor{}; float u=0,v=0;};
+struct Widget {
+    float u,v,row;
+    bool locate(const float* canvas,Vec3 p,bool prompt){
+        if(!(canvas[0]>16 && canvas[1]>16 && p.x>1.f && p.x<canvas[0] && p.y>0 && p.y<canvas[1]))return false;
+        const float y=(1.f-2.f*p.y/canvas[1])*canvas[0]/canvas[1];
+        if(!(fabsf(y)<1.1f))return false;
+        u=2.f*p.x/canvas[0]-1.f+(prompt?.14f:0.f);
+        v=y;
+        return true;
+    }
+    Vec3 origin(Vec3 center,Vec3 dx,Vec3 dy)const{return center-dx*u-dy*v;}
+};
+inline Surface surface(const Room& room,Item a){
+    float t=a.x-room.yaw, c=cosf(t),s=sinf(t),u=sinf(a.y),v=cosf(a.y);
+    return {room.origin+Vec3{s*v,u,-c*v}*a.z,{c,0,s},{-s*u,v,c*u}};
+}
+inline bool focus(Item& a,const Room& room){
+    // Intersect centre-of-head ray with this window's sphere. Leaning
+    // sideways must not introduce parallax when pressing RB.
+    Vec3 p=room.eye-room.origin, f=Norm(room.look);
+    float b=Dot(p,f), delta=b*b+a.z*a.z-Dot(p,p);
+    if(!(delta>0 && Len(f)>.99f && sqrtf(delta)>b))return false;
+    Vec3 q=p+f*(sqrtf(delta)-b);
+    a.x=atan2f(q.x,-q.z)+room.yaw;
+    a.y=atan2f(q.y,hypotf(q.x,q.z));
+    return true;
+}
 inline void bound(Item& a,int id) {
     using std::clamp;
     if(id==Camera){
         a.x=clamp(a.x,-.90f,.90f); a.y=clamp(a.y,-.85f,.80f);
-        a.z=clamp(a.z,-1.65f,.70f); a.size=clamp(a.size,2.5f,8.f);
+        a.z=clamp(a.z,-4.45f,2.4f); a.size=clamp(a.size,15.f,30.f);
     }else if(plate(id)){
         a.x=clamp(a.x,-.7f,.7f);a.y=clamp(a.y,-.75f,1.2f);
         a.z=0; a.size=clamp(a.size,.4f,1.25f);
     }else{
-        a.x=clamp(a.x,-1.35f,1.35f); a.y=clamp(a.y,-1.35f,1.35f);
-        a.z=clamp(a.z,1.6f,6.f); a.size=clamp(a.size,.55f,1.55f);
+        a.x=remainderf(a.x,6.283185307f); a.y=clamp(a.y,-1.54f,1.54f);
+        a.z=clamp(a.z,1.6f,6.f); a.size=clamp(a.size,.5f,2.f);
     }
 }
-struct State { Profile values{}; int selected=-1; bool error=false; };
+struct State {
+    Profile values{}; int selected=-1; bool error=false;
+    bool confirmExit=false; int holdPct=0;
+};
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline State live{};
 inline volatile LONG ready=0, blocked=-1, editing=0, serial=0;
+inline volatile LONG titleSeen=0;
 inline bool open(){return InterlockedCompareExchange(&editing,0,0)!=0;}
+constexpr int strip=380,tileSize=256;
+static_assert(strip+tileSize*2<=900 && Count<=9);
+enum class Hint { None, Welcome, Release, Saved, Cancel, TimedOut, Reset, Centered, Shoulder,
+    Located, NoPose, Tilt, Near, Far, Limit, Waiting, Writing, Photo, PhotoFailed, Busy,
+    ExitFailed, Closing, Picture, PadOff, PadSeen, PadInput };
+inline bool padNote(Hint h){return h==Hint::PadOff || h==Hint::PadSeen || h==Hint::PadInput;}
+struct Note { Hint kind=Hint::None; ULONGLONG until=0; };
+inline SRWLOCK noteLock=SRWLOCK_INIT;
+inline Note notice{};
+inline void tell(Hint kind,ULONGLONG duration=2000){
+    AcquireSRWLockExclusive(&noteLock);
+    notice={kind,GetTickCount64()+duration};
+    ReleaseSRWLockExclusive(&noteLock);
+}
+inline Note message(){
+    AcquireSRWLockShared(&noteLock);auto n=notice;ReleaseSRWLockShared(&noteLock);
+    if(GetTickCount64()>=n.until)n={};
+    return n;
+}
+// One immutable copy on the XR host thread for rendering and placing both eyes.
+struct GuideFrame { State state{}; Note note{}; bool menu=false; };
+inline thread_local GuideFrame guide{};
+// Switch sides only across a dead band, never in response to head jitter.
+struct GuideDock {
+    bool below=false;
+    float offset(const State& state){
+        int id=state.selected;
+        if(id<=Camera || id>=Count)below=false;
+        else {
+            auto a=state.values.row[id];
+            float angle=plate(id)?atan2f(.25f+a.y,4.f):a.y;
+            if(angle>.13f)below=true;
+            else if(angle<.04f)below=false;
+        }
+        return below?-.43f:.43f;
+    }
+};
 inline State read(){
     AcquireSRWLockShared(&lock); State s=live; ReleaseSRWLockShared(&lock);
     return s;
@@ -61,23 +157,40 @@ inline void publish(const State& s){
 inline std::wstring file(){
     wchar_t dir[MAX_PATH];
     DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",dir,MAX_PATH);
-    return (!n || n>=MAX_PATH)?L"":std::wstring(dir)+L"\\DD2VR-Layout-v2.txt";
+    return (!n || n>=MAX_PATH)?L"":std::wstring(dir)+L"\\DD2VR-Layout-v4.txt";
 }
 inline Profile load(){
     Profile a{};
     const auto path=file();
     FILE* f=path.empty()?nullptr:_wfopen(path.c_str(),L"rb");
-    bool legacy=false;
-    if(!f && !path.empty()){
-        auto old=path;old.replace(old.size()-5,1,L"1");f=_wfopen(old.c_str(),L"rb");legacy=true;
+    int version=4;
+    while(!f && !path.empty() && version>1){
+        auto old=path;old[old.size()-5]=wchar_t('0'+--version);f=_wfopen(old.c_str(),L"rb");
     }
     if(!f) return a;
     bool ok=true;
-    for(int i=0;i<(legacy?5:Count);i++){
+    for(int i=0;i<(version==1?5:version<4?int(Interact):int(Count));i++){
         auto& r=a.row[i];
         if(fscanf(f,"%f %f %f %f",&r.x,&r.y,&r.z,&r.size)!=4 ||
            !std::isfinite(r.x)||!std::isfinite(r.y)||!std::isfinite(r.z)||!std::isfinite(r.size)){ok=false;break;}
+        if(version<3){
+            auto base=Profile{}.row[i];
+            if(i==Camera)r.size=base.size;
+            else if(!plate(i)){
+                // Different coordinate system. Do not inherit off-screen
+                // v1 canvas translations into the surrounding sphere.
+                r.x=base.x;r.y=base.y;
+            }
+        }
         bound(r,i);
+    }
+    if(version==4){
+        int center=0;
+        if(fscanf(f,"%f %d",&a.tilt,&center)!=2 || !std::isfinite(a.tilt))ok=false;
+        a.tilt=std::clamp(a.tilt,-12.f,15.f);
+        a.centered=center==1;
+        int clear=1;
+        if(fscanf(f,"%d",&clear)==1 && clear>=0 && clear<=2)a.clear=clear;
     }
     fclose(f);return ok?a:Profile{};
 }
@@ -88,6 +201,7 @@ inline bool save(const Profile& a){
     if(!f)return false;
     bool ok=true;
     for(auto r:a.row) if(fprintf(f,"%.5f %.5f %.5f %.5f\n",r.x,r.y,r.z,r.size)<0)ok=false;
+    if(fprintf(f,"%.2f %d\n%d\n",a.tilt,a.centered?1:0,a.clear)<0)ok=false;
     if(fclose(f)!=0)ok=false;
     return ok && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
 }

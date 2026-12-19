@@ -196,6 +196,10 @@ function Start-Profile {
                 Write-Output '当前为联机 VR 实验版。使用 PICO 互联连接，等进入游戏后再佩戴。请通过 DD2gether 开始联机。'
                 Write-Output '保留本窗口到游戏和启动器都退出。不要使用启动器内的批量修复或禁用其他模组。'
             }else{Write-Output '当前为独立平面联机版。请通过联机启动器打开游戏，将此窗口保留至结束。'}
+            Write-Output '新档  Save Management → Create New Character。各自玩到营地创建主随从并存档，再回启动器。'
+            Write-Output '房主  Campaigns → Create a Campaign（仅首次） → Play → Host a Game → Create Lobby → 发送房间码 → Start Hosting'
+            Write-Output '好友  Play → Join a Game → 选自己的角色 → 粘贴房间码 → Join Game。双方等 Continue DD2gether。'
+            Write-Output '续玩  沿用原房主、原战役和各自的角色。不要重新导入。'
             $startUTC=[DateTime]::UtcNow
             if($VR){. "$root\SessionReport.ps1"}
             $app=Start-Process -FilePath "$launcher\DD2gether.exe" -WorkingDirectory $launcher -WindowStyle Normal -PassThru

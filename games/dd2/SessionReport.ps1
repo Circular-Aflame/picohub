@@ -25,11 +25,14 @@ function Read-VREvidence([string[]]$xr,[string[]]$re) {
         PICO=($x -match "xrbridge: runtime 'PICO XR Runtime'")
         VRPlugin=($r -match 'Loaded .*DD2VR_reframework_ready\.dll')
         AER=($x -match 'camera: mode aer,.*eyes drawn: [LR]{4}')
-        Holo=($x -match 'Holoport: third-person')
+        Holo=($x -match 'Holoport: (third-person|Joint v8)')
         ControllerStarted=($r -match 'Running script .*\\coop_controller\.lua')
         ControllerReady=($r -match 'deferred init complete')
         LocalRelayWelcome=($r -match 'link up \(welcome received\)')
         CoopWorldReady=($r -match 'coop_ready UP')
+        QuestHost=($r -match '\[quest_sync\] (Recorded host (completion|dialogue)|status role=host ready=true stage=host_sending\b)')
+        QuestReceived=($r -match '\[quest_sync\] status role=guest ready=true .*?rx_packets=[1-9]\d*\b')
+        QuestApplied=($r -match '\[quest_sync\] Applied host (completion|dialogue|result):')
         NeedsProfile=($r -match 'Choose a save profile in the launcher')
         PossibleScriptError=($r -match 'deferred_init ERROR|save_profile\] .*error|Choose a save profile in the launcher|\[error\] \[save_profile\]|coop.*\.lua:\d+:')
         RejectedPairs=$reject
@@ -47,7 +50,7 @@ function Save-VREvidence([string]$location,[string]$outDir,[datetime]$since){
             $xr=@(Select-String -LiteralPath $dd -Pattern 'xrbridge: runtime|camera: mode aer|Holoport: |CameraLab stereo: complete pairs|Orbit audit: IPD|SESSION END' -Encoding UTF8|ForEach-Object {$_.Line})
         }
         if((Test-Path -LiteralPath $rf) -and (Get-Item -LiteralPath $rf).LastWriteTimeUtc -ge $since){
-            $re=@(Select-String -LiteralPath $rf -Pattern 'coop_controller\.lua|DD2VR_reframework_ready\.dll|link up \(welcome received\)|coop_ready UP|deferred init complete|save_profile\] .*error|Choose a save profile in the launcher|\[error\] \[save_profile\]|deferred_init ERROR|coop.*\.lua:\d+:' -Encoding UTF8|ForEach-Object {
+            $re=@(Select-String -LiteralPath $rf -Pattern '\[quest_sync\]|coop_controller\.lua|DD2VR_reframework_ready\.dll|link up \(welcome received\)|coop_ready UP|deferred init complete|save_profile\] .*error|Choose a save profile in the launcher|\[error\] \[save_profile\]|deferred_init ERROR|coop.*\.lua:\d+:' -Encoding UTF8|ForEach-Object {
                 $line=$_.Line
                 if($line -match '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)'){
                     $d=[datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
@@ -67,6 +70,10 @@ function Save-VREvidence([string]$location,[string]$outDir,[datetime]$since){
            "联机脚本初始化    $(Format-Evidence $stats.ControllerReady)"
            "本机中继应答      $(Format-Evidence $stats.LocalRelayWelcome)"
            "联机世界就绪      $(Format-Evidence $stats.CoopWorldReady)"
+           "房主记录或发送任务    $(Format-Evidence $stats.QuestHost)"
+           "客机收到任务包        $(Format-Evidence $stats.QuestReceived)"
+           "客机应用任务或对话结果  $(Format-Evidence $stats.QuestApplied)"
+           "请按各自身份查看。没有新任务、未开启详细日志时可能没有记录。以上不能证明整个战役同步。"
            "疑似脚本错误      $($stats.PossibleScriptError)"
            "VR 正常结束       $(Format-Evidence $stats.CleanVRShutdown)"
         )

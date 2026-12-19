@@ -12,4 +12,6 @@
 
 下载 URL 和 SHA-256 在 [Build.ps1](games/dd2/Build.ps1) 内。上游文件变化时停止安装，避免把未经验证的新版套进旧版补丁。保留解压目录及其中的第三方声明，运行时文件也保留加载器 NOTICE。上游各自的许可条款适用。
 
+操作流程参考 [DD2gether 作者图文教程](https://docs.google.com/document/d/1bRglXD36HPN4g5TYo_TlREpYwJ6zcrx6RJJ25HusMEA)。核对对话相机及 UI 类名时参考 [alphazolam 的 RE_RSZ](https://github.com/alphazolam/RE_RSZ/blob/main/rszdd2.json)，仓库中不含其数据文件。
+
 本仓库只发布安装、切换、诊断逻辑、参数和增量改动。未打包游戏、联机启动器、上游完整源码、修改后 DLL、Steam 组件或用户数据。未确认两款模组允许重新分发整包。请自行从上游获取并遵守其使用和分发条款。
