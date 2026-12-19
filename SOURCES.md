@@ -1,0 +1,15 @@
+# 来源与分发范围
+
+| 作者或组织 | 上游 | 用途 |
+| --- | --- | --- |
+| BerZerker96 | [Dragon's Dogma 2 VR](https://github.com/BerZerker96/Dragons-Dogma-2-VR) · [v1.2 发布页](https://github.com/BerZerker96/Dragons-Dogma-2-VR/releases/tag/v1.2) | 1.0.0-beta70 源码、OpenXR 加载器及 REFramework 就绪插件 |
+| But-Frog | [DD2gether](https://github.com/But-Frog/dd2-together-release) · [Alpha 发布页](https://github.com/But-Frog/dd2-together-release/releases/tag/alpha) | Windows Alpha 0.33.8 联机启动器、角色管理、Lua 脚本及随附依赖 |
+| praydog | [REFramework](https://github.com/praydog/REFramework) | 采用联机包提供的 dinput8.dll，版本 d1461375 |
+| TsudaKageyu | [MinHook](https://github.com/TsudaKageyu/minhook/tree/c3fcafdc10146beb5919319d0683e44e3c30d537) | DD2VR 的构建依赖 |
+| Khronos Group | [OpenXR SDK 1.1.65](https://github.com/KhronosGroup/OpenXR-SDK/tree/release-1.1.65) | 编译所需的 OpenXR 头文件 |
+| Omar Cornut 及贡献者 | [Dear ImGui](https://github.com/ocornut/imgui) | 使用 DD2VR 源码包附带的版本 |
+| Chris Wellons | [w64devkit 2.12.0](https://github.com/skeeto/w64devkit/releases/tag/v2.12.0) | Windows 本地编译工具链，需单独安装 |
+
+下载 URL 和 SHA-256 在 [Build.ps1](games/dd2/Build.ps1) 内。上游文件变化时停止安装，避免把未经验证的新版套进旧版补丁。保留解压目录及其中的第三方声明，运行时文件也保留加载器 NOTICE。上游各自的许可条款适用。
+
+本仓库只发布安装、切换、诊断逻辑、参数和增量改动。未打包游戏、联机启动器、上游完整源码、修改后 DLL、Steam 组件或用户数据。未确认两款模组允许重新分发整包。请自行从上游获取并遵守其使用和分发条款。
