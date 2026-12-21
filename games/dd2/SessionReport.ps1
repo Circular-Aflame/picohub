@@ -24,6 +24,7 @@ function Read-VREvidence([string[]]$xr,[string[]]$re) {
     [pscustomobject][ordered]@{
         PICO=($x -match "xrbridge: runtime 'PICO XR Runtime'")
         VRPlugin=($r -match 'Loaded .*DD2VR_reframework_ready\.dll')
+        Reconstructed=($x -match 'recon: eye images shown [1-9]\d*, built from a new picture [1-9]\d*')
         AER=($x -match 'camera: mode aer,.*eyes drawn: [LR]{4}')
         Holo=($x -match 'Holoport: (third-person|Joint v8)')
         ControllerStarted=($r -match 'Running script .*\\coop_controller\.lua')
@@ -64,6 +65,7 @@ function Save-VREvidence([string]$location,[string]$outDir,[datetime]$since){
            "联机 VR 最近一次启动  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
            "PICO XR 运行时    $(Format-Evidence $stats.PICO)"
            "VR 加载插件       $(Format-Evidence $stats.VRPlugin)"
+           "深度重建双眼      $(Format-Evidence $stats.Reconstructed)"
            "交替眼渲染          $(Format-Evidence $stats.AER)"
            "定点镜头模块      $(Format-Evidence $stats.Holo)"
            "联机主脚本开始    $(Format-Evidence $stats.ControllerStarted)"

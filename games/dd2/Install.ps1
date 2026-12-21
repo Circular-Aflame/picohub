@@ -41,13 +41,16 @@ Copy-Item "$work\vr\mod\reframework\plugins" "$vr\reframework" -Recurse
 Copy-Item "$PSScriptRoot\settings.txt" "$vr\DD2VR\dd2vr_config.txt" -Force
 $null=New-Item "$vr\reframework\data" -ItemType Directory -Force
 '{"enabled":false,"kill_fade":false}'|Set-Content "$vr\reframework\data\see_through_menus.json" -Encoding ascii
-'REFrameworkConfig_MenuOpen=false','REFrameworkConfig_RememberMenuState=true'|Set-Content "$vr\re2_fw_config.txt" -Encoding ascii
+'REFrameworkConfig_MenuOpen=false','REFrameworkConfig_RememberMenuState=true',
+ 'Camera_Enabled=true','Camera_DisableVignette=true','Camera_GlobalFOVEnabled=false' |
+ Set-Content "$vr\re2_fw_config.txt" -Encoding ascii
 $ini=[IO.File]::ReadAllText("$Game\config.ini")
 $graphics=@{
  MotionBlurEnable='OFF';DepthOfFieldEnable='OFF';FilmGrainEnable='OFF';LensFlareEnable='OFF';LensDistortionSetting='OFF'
  RayTracingEnable='OFF';DLSS_FrameGeneration='None';FSR3_FrameGeneraion='OFF';VSync='OFF';SSREnable='OFF'
- BloomEnable='OFF';TextureQuality='High';MeshQuality='HIGHEST';ShadowQuality='Low';GrassDensity='Low'
- FrameRate='Variable';AntiAliasing='NONE';DLSS='None';FSR3='None';EnableSwingWindSetting='OFF'
+ BloomEnable='OFF';TextureQuality='High';MeshQuality='STANDARD';ShadowQuality='High';GrassDensity='Middle'
+ FrameRate='Variable';AntiAliasing='TAA';DLSS='MaxPerformance';FSR3='None';EnableSwingWindSetting='ON'
+ DynamicResolution='OFF';UpscalingAlgorithm='DLSS';UpscalingQuality='MaxPerformance';UpscalingSharpness='4'
 }
 foreach($k in $graphics.Keys){
  $pattern='(?m)^'+[regex]::Escape($k)+'=[^\r\n]*'

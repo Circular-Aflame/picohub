@@ -4,7 +4,7 @@
 
 | 游戏 | 当前版本 | 入口 |
 | --- | --- | --- |
-| 龙之信条 2 | 0.1.0-rc.4 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
+| 龙之信条 2 | main · Optics 12 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
 
 **[DD2 角色预设与 JSON 导入](games/dd2/appearance/README.md)**　新安装运行 `games/dd2/Setup.cmd`。已有安装运行 `games/dd2/SetupAppearance.cmd`。准备好作者原包后会自动识别并校验。安装后从 `PicoHub-DD2/Appearance.cmd` 打开。
 

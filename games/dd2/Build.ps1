@@ -29,8 +29,7 @@ $mh=(Get-ChildItem "$Work\mh" -Directory).FullName
 $xr=(Get-ChildItem "$Work\xr" -Directory).FullName
 $im="$src\..\third_party\imgui_full"
 $changes=Get-Content -LiteralPath "$PSScriptRoot\overlay\changes.json" -Raw|ConvertFrom-Json -AsHashtable
-foreach($unit in 'compositor','input','layers','panel','re','vr','xr'){
-    $file="$unit.cpp"
+foreach($file in $changes.Keys){
     $rows=[Collections.Generic.List[string]]::new([string[]][IO.File]::ReadAllLines("$src\$file"))
     $edits=$changes[$file]
     for($i=$edits.Count-1;$i -ge 0;$i--){
@@ -38,19 +37,7 @@ foreach($unit in 'compositor','input','layers','panel','re','vr','xr'){
     }
     [IO.File]::WriteAllLines("$src\$file",$rows)
 }
-foreach($file in 'Edit.h','Hold.h','Layout.h','eyegrab.cpp','Cadence.h','Glyphs.h','Guide.h','PicoStart.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
-$vr=[IO.File]::ReadAllText("$src\vr.cpp")
-$insertions=@{
-    '#include "Hold.h"'='void InstallMenuHighlight(); void MenuReport(); void MenuTarget(unsigned,unsigned,bool);'
-    're::HudInstall();'='    if (ok) InstallMenuHighlight();'
-    'LONG64 oldWH = InterlockedExchange64(&g_frameWH, newWH);'='        MenuTarget(lw, lh, g_mainView && g_set.xrOutput && xr::Connected());'
-    'void VrStats(char* buf, size_t n) {'='    MenuReport();'
-}
-foreach($key in $insertions.Keys){
-    if($vr.IndexOf($key) -lt 0 -or $vr.IndexOf($key) -ne $vr.LastIndexOf($key)){throw "Unexpected VR source: $key"}
-    $vr=$vr.Replace($key,($key+[Environment]::NewLine+$insertions[$key]))
-}
-[IO.File]::WriteAllText("$src\vr.cpp",$vr)
+foreach($file in 'Edit.h','Hold.h','Layout.h','eyegrab.cpp','Cadence.h','Glyphs.h','Guide.h','PicoStart.h','ViewPolicy.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
 $oldPath=$env:PATH;$env:PATH="$cc;$oldPath"
 Push-Location $Work
 try{
@@ -85,7 +72,7 @@ try{
     if($LASTEXITCODE){throw 'Strip failed'}
     $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Work\dxgi.dll"))
     if(!$text.Contains('MenuAlign: installed')){throw 'Missing menu selection fix'}
-    foreach($marker in 'PICO 1.1.46 size fix active','CameraLab verified','HUD2: paired capture','Holoport: Joint v8','Calm: detail mode','PICO startup:','Clear: confirmed DD2'){
+    foreach($marker in 'PICO 1.1.46 size fix active','CameraLab verified','HUD2: paired capture','Holoport: Joint v8','Calm: detail mode','Optics 12 fixed rig','PICO startup:','Clear: confirmed DD2'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
     if($text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}

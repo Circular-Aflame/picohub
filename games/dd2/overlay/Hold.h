@@ -20,8 +20,11 @@ struct Observation {
     layout::Item camera=layout::Profile{}.row[0];
     float tilt=0;
     bool centered=false,zoomCut=false;
-    Vec3 root{}, anchor{}, native{}, lastBack{};
-    Mat4 displayed{}, frozen{};
+    Vec3 root{}, native{}, lastBack{}, turnFrom{};
+    // Calibrate the level rig once. Never integrate drift from the game's follow camera.
+    bool rigValid=false, releaseCut=false, refresh=false;
+    Vec3 rigBack{}, rigArm{}, rigRoot{};
+    Mat4 displayed{};
     double lastPush=0, lastTurn=0, previousTime=0, frameTime=0;
     // Decide before the FrameRecord is published. A single discontinuity
     // covers both axes so the AER compositor can wait for a matching pair.
@@ -34,9 +37,10 @@ struct Observation {
         active=true;
         auto config=layout::read();
         auto next=config.values.row[layout::Camera];
+        releaseCut=false;
         zoomCut=valid && !held && !airborne && !turnHeld &&
-            (fabsf(camera.z-next.z)>.08f || centered!=config.values.centered ||
-             fabsf(tilt-config.values.tilt)>.5f);
+            (fabsf(camera.z-next.z)>.0001f || fabsf(camera.x-next.x)>.0001f || fabsf(camera.y-next.y)>.0001f || centered!=config.values.centered ||
+             fabsf(tilt-config.values.tilt)>.0001f);
         camera=next;tilt=config.values.tilt;centered=config.values.centered;
         stepCut=false;
         if(!found)located=false;
@@ -75,13 +79,13 @@ struct Observation {
         if(down && armed){
             lastPush=now;
             if(!held && valid){
-                anchor=Col(displayed,3); held=true;
+                held=true;
                 startRoot=root;located=found;lastStep=now;
             }
         }
         if(right && turnReady){
             lastTurn=now;
-            if(!turnHeld && valid){ frozen=displayed; turnHeld=true; }
+            if(!turnHeld && valid){ turnFrom=lastBack; turnHeld=true; }
         }
         if(turnHeld){
             if(right || now-lastTurn<.075 || (turning && now-lastTurn<.225)) return false;
@@ -108,7 +112,7 @@ struct Observation {
             }
         }
         if(held && now-lastPush>=.160 && (!settling || now-lastPush>=.480)){
-            held=false;pinned=false;
+            held=false;pinned=false;releaseCut=true;
             return true;
         }
         return zoomCut;
@@ -165,22 +169,48 @@ struct Observation {
     }
     void apply(Mat4& base) {
         if(!active) return;
-        limitPullback(base);
-        orbit(base);
+
         double dt=frameTime-previousTime;
         settling=valid && dt>0 && Len(Col(base,3)-native)>.18*dt;
         turning=valid && dt>0 && Len(Col(base,2)-lastBack)>.05*dt;
         previousTime=frameTime;
         native=Col(base,3);
         lastBack=Col(base,2);
-        // Keep the entire orbit together. The real head pose and both eye
-        // offsets are still applied by DD2VR *after* this operation.
-        if(turnHeld) base=frozen;
-        else if(pinned)base=stable;
-        else if(held){
-            if(turnCut || stepCut) anchor=native;
-            SetCol(base,3,anchor,1.f);
+        // A release/interval moves the rig exactly once. A snap turn applies
+        // only the heading delta since right-stick engagement. Tracked pose
+        // and eye separation are composed downstream of this level rig.
+        if(!hasRoot){
+            if(rigValid)base=displayed;
+            return;
         }
+        if(!rigValid){
+            rigBack=lastBack;
+            Vec3 arm=native-root;
+            rigArm={std::clamp(Dot(arm,Col(base,0)),-1.f,1.f),
+                    std::clamp(arm.y,1.4f,2.6f),
+                    std::clamp(Dot(arm,lastBack),3.8f,5.25f)};
+            rigRoot=root;
+            rigValid=true;
+            refresh=true;
+        }
+        if(turnCut){
+            float a=atan2f(lastBack.x,lastBack.z)-atan2f(turnFrom.x,turnFrom.z)
+                    +atan2f(rigBack.x,rigBack.z);
+            rigBack={sinf(a),0,cosf(a)};
+        }
+        if((turnCut || stepCut || releaseCut || zoomCut) && !guarded)rigRoot=root;
+        if(refresh || turnCut || stepCut || releaseCut || zoomCut){
+            refresh=false;
+            Vec3 up{0,1,0},right=Cross(up,rigBack);
+            base=Identity();
+            SetCol(base,0,right,0.f);SetCol(base,2,rigBack,0.f);
+            SetCol(base,3,rigRoot+right*rigArm.x+up*rigArm.y+rigBack*rigArm.z,1.f);
+            Vec3 current=root;
+            root=rigRoot;
+            limitPullback(base);
+            orbit(base);
+            root=current;
+        }else base=displayed;
         if(repin){stable=base;pinned=true;repin=false;}
         displayed=base;
         valid=true;

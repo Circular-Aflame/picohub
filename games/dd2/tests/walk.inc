@@ -2,6 +2,7 @@ auto one=[](Observation& o,int i,int sticks,Vec3 p,int grounded){
    Mat4 m=Identity();SetCol(m,3,p+Vec3{0,2,5.2f},1);
    bool cut=o.begin(true,sticks,1.+i/90.,true,p,grounded);o.apply(m);return cut;
  };
+#include "rig.inc"
  for(int step:{15,18,20,30}){
    cfg.values.row[Camera].size=step;publish(cfg);
    Observation o;int cuts=0;one(o,0,0,{},1);
