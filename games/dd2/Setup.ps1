@@ -24,6 +24,6 @@ if(!$DetectOnly -and !(Test-Path -LiteralPath "$Toolchain\bin\g++.exe")){
 if(!(Test-Path -LiteralPath "$Toolchain\bin\g++.exe")){throw '缺少编译工具。下载和校验方法见 README。'}
 $dest=Join-Path (Split-Path -Parent $games[0]) 'PicoHub-DD2'
 if($DetectOnly){return [pscustomobject]@{Game=$games[0];Save=$saves[0];Target=$dest}}
-if(Test-Path -LiteralPath $dest){throw '已存在 PicoHub-DD2。请勿覆盖。已安装时直接打开 PlayVR.cmd，升级见 README。'}
+if(Test-Path -LiteralPath $dest){throw '已存在 PicoHub-DD2。请勿覆盖。已安装时直接打开 QuickVR.cmd，升级见 README。'}
 & "$PSScriptRoot\Install.ps1" -Game $games[0] -Save $saves[0] -Toolchain $Toolchain -Target $dest
-Write-Host "入口 $dest\PlayVR.cmd"
+Write-Host "入口 $dest\QuickVR.cmd"

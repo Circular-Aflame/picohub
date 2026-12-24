@@ -10,6 +10,7 @@ void LoadGuide(ImGuiIO& io,const std::string& path){
         b.AddText(
 #include "Glyphs.h"
         );
+        b.AddText("握把连续抓帧采集按杆组合按住短按试拍画质同帧双眼深度重建切换扳机");
         b.BuildRanges(&ranges);
     }
     ImFontConfig config;config.OversampleH=2;config.OversampleV=1;
@@ -24,8 +25,10 @@ void DrawGuide(const layout::GuideFrame& f){
     const auto& e=f.state;
     int id=e.selected;
     bool zh=helpFace!=nullptr,cam=id==Camera,badge=plate(id);
+    bool rightPad=picopad::Available();
     const auto& profile=e.values;
     auto a=profile.row[id<0?0:id];
+    if(id==Dialogue)a.z=std::min(a.z,hudDepth::DialogueLimit);
     auto d=ImGui::GetBackgroundDrawList();
     ImFont* font=zh?helpFace:g_fontTitle;
     const ImU32 white=IM_COL32(252,248,235,255),gold=IM_COL32(255,211,124,255);
@@ -40,7 +43,7 @@ void DrawGuide(const layout::GuideFrame& f){
     auto hint=e.error?Hint::None:f.note.kind;
     const char* msg=nullptr;
     switch(hint){
-        case Hint::Welcome:msg=zh?"同时按下 L3 + R3 约 0.2 秒后松开，调整镜头和界面":"Tap L3 + R3 for 0.2 s to edit camera and HUD";break;
+        case Hint::Welcome:msg=rightPad?(zh?"握把 + 短按摇杆，松开进入镜头和界面调整":"Grip + short stick click to edit"):(zh?"同时按下 L3 + R3 约 0.2 秒后松开，调整镜头和界面":"Tap L3 + R3 for 0.2 s to edit camera and HUD");break;
         case Hint::Release:msg=zh?"松开按键和扳机，摇杆回中后继续":"Release buttons and triggers, center both sticks";break;
         case Hint::Saved:msg=zh?"已保存镜头和界面设置":"Camera and HUD saved";break;
         case Hint::Cancel:msg=zh?"已取消本次调整":"Changes discarded";break;
@@ -70,6 +73,12 @@ void DrawGuide(const layout::GuideFrame& f){
         default:break;
     }
     if(e.error)msg=zh?"保存失败，按 A 重试或 B 取消":"Save failed   A retry   B cancel";
+    char progress[96]{};
+    LONG left=InterlockedCompareExchange(&captureSequence::remaining,0,0);
+    if(left>0){
+        snprintf(progress,sizeof progress,zh?"连续截图 %ld / 6 已采集":"Sequence %ld / 6 captured",captureSequence::Count-left);
+        msg=progress;
+    }
     bool bad=e.error || hint==Hint::NoPose || hint==Hint::PhotoFailed || hint==Hint::ExitFailed;
     if(id<0){
         if(!msg)return;
@@ -77,8 +86,8 @@ void DrawGuide(const layout::GuideFrame& f){
         text(28,45,1224,49,bad?red:gold,msg);
         text(28,96,1224,35,pale,padNote(hint)?
             (zh?"断连后自动重新检测，不需要重启模组":"Automatic detection after reconnect"):hint==Hint::Welcome?
-            (zh?"短按打开调整界面    长按半秒打开 DD2VR 菜单":"Short press for layout    Hold 0.5 s for DD2VR"):
-            (zh?"短按 L3 + R3 进入调整":"Tap L3 + R3 to edit"));
+            (rightPad?(zh?"握把 + 短按杆进入调整":"Grip + stick click to edit"):(zh?"短按打开调整界面    长按半秒打开 DD2VR 菜单":"Short press for layout    Hold 0.5 s for DD2VR")):
+            (rightPad?(zh?"握把 + 短按杆进入调整":"Grip + stick click to edit"):(zh?"短按 L3 + R3 进入调整":"Tap L3 + R3 to edit")));
         return;
     }
     d->AddRectFilled({7,6},{1273,374},bg,20);
@@ -112,24 +121,31 @@ void DrawGuide(const layout::GuideFrame& f){
         text(x+4,y,kw-8,38,tint,k);
         text(x+kw+5,y,w-kw-10,38,white,what);
     };
-    key(30,161,370,130,zh?"方向键":"D-pad",zh?"切换项目":"Select",pale);
-    key(420,161,394,112,zh?"左杆":"L",zh?"左右移  调高度":"Move / height",pale);
-    key(830,161,420,164,zh?"右杆左右":"R L/R",cam?(zh?"调整跟随距离":"Step distance"):(zh?"缩小 / 放大":"Size - / +"),pale);
+    key(30,161,370,rightPad?175:130,rightPad?(zh?"按杆 + 左右":"Click + L/R"):(zh?"方向键":"D-pad"),zh?"切换项目":"Select",pale);
+    key(420,161,394,112,rightPad?(zh?"摇杆":"Stick"):(zh?"左杆":"L"),zh?"左右移  调高度":"Move / height",pale);
+    key(830,161,420,rightPad?230:164,rightPad?(zh?"握把 + 左右":"Grip + L/R"):(zh?"右杆左右":"R L/R"),cam?(zh?"跟随距离":"Step distance"):(zh?"缩小 / 放大":"Size - / +"),pale);
     if(cam){
-        key(30,221,370,130,"L3",zh?"切换居中":"Center",mint);
-        key(420,221,394,147,"LB / RB",zh?"仰视 / 俯视":"Tilt - / +",mint);
+        key(30,221,370,rightPad?175:130,rightPad?(zh?"握把 + 按杆":"Grip + click"):"L3",zh?"切换居中":"Center",mint);
+        key(420,221,394,rightPad?175:147,rightPad?(zh?"按杆 + 上下":"Click + U/D"):"LB / RB",zh?"仰视 / 俯视":"Tilt - / +",mint);
     }else if(!badge){
-        key(30,221,784,130,"RB",zh?"看向目标位置，按一下移到视线中央":"Center here at current gaze",mint);
+        key(30,221,784,rightPad?220:130,rightPad?(zh?"按杆 + 下":"Click + Down"):"RB",zh?"看向目标位置，按一下移到视线中央":"Center here at current gaze",mint);
     }else text(30,221,784,36,pale,zh?"名牌和血条自动跟随，右杆上下无操作":"Labels follow actors   Vertical zoom disabled");
-    if(!badge)key(830,221,420,164,zh?"右杆上下":"R U/D",zh?"上拉近  下推远":"Near / far",pale);
+    if(!badge)key(830,221,420,rightPad?220:164,rightPad?(zh?"握把 + 上下":"Grip + U/D"):(zh?"右杆上下":"R U/D"),zh?"上拉近  下推远":"Near / far",pale);
     key(30,282,292,62,"A",zh?"保存调整":"Save edits",mint);
     key(330,282,292,62,"B",zh?"取消调整":"Cancel",red);
-    key(632,282,292,62,"X",zh?"重置本项":"Reset",IM_COL32(125,194,255,255));
-    key(934,282,316,62,"Y",zh?"双眼截图":"Stereo PNG",gold);
-    key(30,340,335,111,"View",profile.clear==2?(zh?"画面  舒适":"Comfort"):
+    key(632,282,292,rightPad?145:62,rightPad?(zh?"握把 + A":"Grip + A"):"X",zh?"重置本项":"Reset",IM_COL32(125,194,255,255));
+    key(934,282,316,rightPad?145:62,rightPad?(zh?"握把 + B":"Grip + B"):"Y",zh?"双眼截图":"Stereo PNG",gold);
+    key(30,340,335,rightPad?145:111,rightPad?(zh?"按杆 + A":"Click + A"):"View",profile.clear==2?(zh?"画面  舒适":"Comfort"):
         profile.clear==1?(zh?"画面  清晰":"Clear"):(zh?"画面  原版":"Original"),pale);
+    char cinemaHint[110]{};
+    if(!msg && !rightPad)msg=g_set.vrMode==MODE_RECON?(zh?"深度重建  R3 切换同帧双眼":"R3  RECON > STEREO"):(zh?"同帧双眼  R3 切换深度重建":"R3  STEREO > RECON");
+    if(!msg && rightPad)msg=zh?"按杆+B 连拍   按杆+扳机 切换":"Click+B burst   Click+trigger mode";
+    if(cam && !msg){
+        snprintf(cinemaHint,sizeof cinemaHint,zh?"平面 %.1f 米  LT 拉近  RT 推远":"Screen %.1f m  LT near  RT far",profile.distance(screenDefault()));
+        msg=cinemaHint;
+    }
     if(!msg)msg=cam?(zh?"按 View 对比画面，A 保存":"View compares   A saves"):
         (zh?"金框为当前项，游戏仍在运行":"Gold marks selection   Game is live");
     text(377,340,526,36,bad?red:hint==Hint::None?pale:mint,msg);
-    key(930,340,320,133,"Menu",zh?"退出游戏":"Exit game",red);
+    key(930,340,320,133,rightPad?(zh?"短按杆":"Tap stick"):"Menu",zh?"退出游戏":"Exit game",red);
 }

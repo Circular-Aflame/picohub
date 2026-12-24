@@ -68,5 +68,5 @@ foreach($mode in 'Play','Check','Restore','SelfTest','VerifyInstall'){
 & "$stage\Profile.ps1" -Mode SelfTest
 if(Test-Path -LiteralPath $Target){throw 'Destination already exists'}
 [IO.Directory]::Move($stage,$Target)
-Write-Host "Ready $Target\PlayVR.cmd   $Target\Appearance.cmd"
+Write-Host "入口 $Target\QuickVR.cmd   $Target\Appearance.cmd"
 Write-Host "The build folder can now be removed manually: $work"

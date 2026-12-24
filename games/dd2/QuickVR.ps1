@@ -58,10 +58,10 @@ if(!$Preview){
     Select-Control (Read-Controls) TabItem 'Save Management'
     Select-Control (Read-Controls) TabItem 'Character Profiles & backups'
     $names=@(Get-CharacterNames (Read-Controls))
-}else{$names=@('Preview A','Preview B')}
+}else{$names=@('示例角色')}
 $form=[Windows.Forms.Form]::new()
-$form.Text='PICO  /  DD2gether VR'
-$form.ClientSize=[Drawing.Size]::new(520,324)
+$form.Text='龙之信条 2 · 联机 VR'
+$form.ClientSize=[Drawing.Size]::new(520,290)
 $form.StartPosition='CenterScreen';$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false
 $form.BackColor=[Drawing.Color]::FromArgb(22,28,36)
 $form.ForeColor=[Drawing.Color]::White
@@ -72,16 +72,28 @@ function Add-Box($type,$caption,$x,$y,$width,$height){
     if($type -eq 'Button'){$item.FlatStyle='Flat';$item.BackColor=[Drawing.Color]::FromArgb(44,61,79)}
     $form.Controls.Add($item);$item
 }
-$label=Add-Box Label '龙之信条 2     /     联机 VR' 24 20 470 35
+$label=Add-Box Label '选择角色' 24 20 470 35
 $list=Add-Box ComboBox '' 24 68 472 42
 $list.DropDownStyle='DropDownList'
 foreach($name in $names){$null=$list.Items.Add($name)}
-$info=Add-Box Label '选择已有角色。首次联机需要先创建主随从。' 24 116 472 60
-$go=Add-Box Button '继续角色 · 单人' 24 182 228 54
-$go.BackColor=[Drawing.Color]::FromArgb(10,105,104)
-$party=Add-Box Button '联机 · 建房或加入' 267 182 229 54
-$manage=Add-Box Button '存档管理' 24 252 228 46
-$close=Add-Box Button '返回原启动器' 267 252 229 46
+$info=Add-Box Label '首次使用，请在存档管理里创建或导入角色。' 24 116 472 60
+$go=Add-Box Button '继续单人进度' 268 174 228 56
+
+$party=Add-Box Button '进入联机大厅' 24 174 228 56
+$manage=Add-Box Button '存档管理' 24 237 472 40
+$manage.FlatAppearance.BorderSize=0
+$manage.ForeColor=[Drawing.Color]::LightBlue
+$manage.BackColor=$form.BackColor
+function Set-LaunchState([bool]$needsPawn,[bool]$canPlay){
+    $party.Visible=!$needsPawn
+    $party.Enabled=(!$needsPawn -and $canPlay)
+    $go.Enabled=$canPlay
+    $go.Text=if($needsPawn){"继续游戏 · 创建主随从"}else{"继续单人进度"}
+    $go.SetBounds($(if($needsPawn){24}else{268}),174,$(if($needsPawn){472}else{228}),56)
+    $go.BackColor=if($needsPawn){[Drawing.Color]::FromArgb(10,105,104)}else{[Drawing.Color]::FromArgb(44,61,79)}
+    $party.BackColor=[Drawing.Color]::FromArgb(10,105,104)
+    $form.AcceptButton=if($needsPawn){$go}else{$party}
+}
 $go.Enabled=$party.Enabled=$false
 $list.add_SelectedIndexChanged({
     $go.Enabled=$party.Enabled=$false
@@ -91,16 +103,18 @@ $list.add_SelectedIndexChanged({
         Select-Control (Read-Controls) ListItem $name
         $items=Read-Controls
         $play=Confirm-Character $items $name
-        $go.Enabled=$play.Current.IsEnabled
-        $party.Enabled=!($items.Current.Name -match 'needs a main pawn')
-        $info.Text=if(!$party.Enabled){'尚缺主随从。先继续角色，到营地创建并存档。'}else{'联机时请在游戏大厅复核角色和房主战役。'}
+        Set-LaunchState ([bool]($items.Current.Name -match 'needs a main pawn')) $play.Current.IsEnabled
+
+        $info.Text=if(!$play.Current.IsEnabled){"角色暂不可用，请在存档管理里核对。"}elseif(!$party.Enabled){'先到营地创建主随从并存档，再与好友联机。'}else{'房主选战役，好友输入房间码。请在大厅核对角色。'}
     }catch{$info.Text=$_.Exception.Message}
 })
-if($Preview -or $names.Count -eq 1){$list.SelectedIndex=0}
+if(!$names.Count){$list.Enabled=$false;$go.Hide();$party.Hide();$manage.Text="创建或导入角色";$manage.SetBounds(24,174,472,56);$manage.BackColor=[Drawing.Color]::FromArgb(10,105,104);$form.AcceptButton=$manage}
+elseif($Preview -or $names.Count -eq 1){$list.SelectedIndex=0}
 elseif(Test-Path $pref){try{$list.SelectedItem=(Get-Content $pref -Raw|ConvertFrom-Json).character}catch{}}
 function Open-Role($coop){
     try{
         if($Preview -or (Get-Process DD2 -ErrorAction SilentlyContinue)){return}
+        if(!(Test-Path "$root\Hold\state.json") -or (Get-Content "$root\Hold\state.json" -Raw|ConvertFrom-Json).inVR -ne $true){throw "联机 VR 环境已关闭，请重新启动。"}
         $name=[string]$list.SelectedItem
         $items=Read-Controls
         $play=Confirm-Character $items $name
@@ -116,6 +130,13 @@ function Open-Role($coop){
 $go.add_Click({Open-Role $false})
 $party.add_Click({Open-Role $true})
 $manage.add_Click({try{Select-Control (Read-Controls) TabItem 'Save Management';$form.Close()}catch{$info.Text=$_.Exception.Message}})
-$close.add_Click({$form.Close()})
-if($Preview){$form.CreateControl();$form.Dispose();'Preview OK';return}
+
+if($Preview){
+    $form.CreateControl()
+    Set-LaunchState $true $true
+    if($party.Enabled -or $form.AcceptButton -ne $go -or $go.Width -ne 472){throw '建角状态错误'}
+    Set-LaunchState $false $true
+    if(!$party.Enabled -or $form.AcceptButton -ne $party -or $go.Left -le $party.Right){throw '大厅状态错误'}
+    $form.Dispose();'Preview OK';return
+}
 [void]$form.ShowDialog()

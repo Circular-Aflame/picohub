@@ -4,11 +4,11 @@
 
 | 游戏 | 当前版本 | 入口 |
 | --- | --- | --- |
-| 龙之信条 2 | main · Optics 12 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
+| 龙之信条 2 | main · Combat37 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
 
 **[DD2 角色预设与 JSON 导入](games/dd2/appearance/README.md)**　新安装运行 `games/dd2/Setup.cmd`。已有安装运行 `games/dd2/SetupAppearance.cmd`。准备好作者原包后会自动识别并校验。安装后从 `PicoHub-DD2/Appearance.cmd` 打开。
 
-RC.4 修复建角后无法再次打开联机窗口的问题，并将 Joint v8 镜头、空间 HUD、舒适档和联机工具打包为同一套构建。准备好依赖后可用 games/dd2/Setup.cmd 安装，以后只开 PlayVR.cmd。双方各自创建角色，房主维护一份共享战役。任务已有同步机制，双人完整通关仍待验证。PICO Studio 控制台和头显副屏工具仍属于本机项目。
+Combat37 包含中文快捷入口、同帧双眼、深度重建和战斗 HUD 修正。准备好依赖后可用 games/dd2/Setup.cmd 安装，以后只开 QuickVR.cmd。双方各自创建角色，房主维护一份共享战役。任务已有同步机制，双人完整通关仍待验证。PICO Studio 控制台和头显副屏工具仍属于本机项目。
 
 ## 安装代理须知
 

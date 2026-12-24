@@ -1,20 +1,22 @@
 #pragma once
 #include "Layout.h"
+#include "CaptureSequence.h"
+#include "HudOcclusion.h"
 namespace layout {
 // One distance step per vertical gesture. A horizontal gesture keeps
 // ownership until neutral so a diagonal turn can't also move the camera.
 struct ZoomStick {
-    int gesture=0;
+    int gesture=0; bool recall=false;
     bool neutral=false;
-    int sample(bool enabled,int x,int y){
-        if(!enabled){gesture=0;neutral=false;return 0;}
+    int sample(bool enabled,int x,int y,bool walking=false){
+        if(!enabled){recall=false;gesture=0;neutral=false;return 0;}
         if(abs(x)<5500 && abs(y)<5500){
-            int click=abs(gesture)==1?gesture:0;
+            int click=!recall && abs(gesture)==1?gesture:0;recall=false;
             gesture=0;neutral=true;return click;
         }
         if(neutral && !gesture){
             if(abs(x)>8500 && abs(x)*3>=abs(y)*2)gesture=2;
-            else if(abs(y)>=16500 && abs(y)*2>abs(x)*3)gesture=y>0?-1:1;
+            else if(abs(y)>=16500 && abs(y)*2>abs(x)*3){gesture=y>0?-1:1;recall=walking;}
         }
         return 0;
     }
@@ -28,6 +30,7 @@ inline float axis(int value){
     return value<0?-t*t:t*t;
 }
 struct Editor {
+    void (*switchRender)()=nullptr;
     Profile saved=load();
     State s{saved,-1,false};
     bool chord=false,drain=false,center=false;
@@ -57,7 +60,7 @@ struct Editor {
         WORD w=g.wButtons,pressed=w & ~prev;prev=w;
         float lx=axis(g.sThumbLX),ly=axis(g.sThumbLY),rx=axis(g.sThumbRX),ry=axis(g.sThumbRY);
         bool neutral=!lx && !ly && !rx && !ry && g.bLeftTrigger<32 && g.bRightTrigger<32;
-        bool allowed=eligible && connected && InterlockedCompareExchange(&ready,0,0);
+        bool allowed=eligible && connected;
         if(!allowed)available=0;
         else if(!introduced && s.selected<0){
             if(!available)available=now;
@@ -126,6 +129,17 @@ struct Editor {
             return true;
         }
         if(pressed || !neutral)idle=now;
+        if(w==XINPUT_GAMEPAD_RIGHT_THUMB && (pressed&w) && neutral){
+            if(switchRender)switchRender();
+            return true;
+        }
+        const WORD sequenceKeys=XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_Y;
+        if(w==sequenceKeys && (pressed&sequenceKeys) && neutral){
+            InterlockedExchange(&captureSequence::request,1);
+            tell(Hint::Waiting,6500);
+            center=false;
+            return true;
+        }
         if(pressed&XINPUT_GAMEPAD_START){
             if(w==XINPUT_GAMEPAD_START && neutral){
                 s.confirmExit=true;s.holdPct=0;exitArmed=false;heldAt=0;
@@ -154,7 +168,7 @@ struct Editor {
         auto& r=s.values.row[s.selected];
         if(pressed&XINPUT_GAMEPAD_X){
             r=Profile{}.row[s.selected];
-            if(s.selected==Camera){s.values.tilt=0;s.values.centered=false;}
+            if(s.selected==Camera){s.values.tilt=0;s.values.centered=false;s.values.cinema=0;}
             tell(Hint::Reset);
         }
         else if(s.selected==Camera && (pressed&XINPUT_GAMEPAD_LEFT_THUMB)){
@@ -177,9 +191,15 @@ struct Editor {
         else if(pressed&(XINPUT_GAMEPAD_Y|15)){center=false;}
         else{
             bool cam=s.selected==Camera;
+            if(cam && !w && !lx && !ly && !rx && !ry){
+                int push=int(g.bRightTrigger)-int(g.bLeftTrigger);
+                if(abs(push)>36) s.values.cinema=std::clamp(s.values.distance(screenDefault())+dt*2.f*push/255.f,1.f,10.f);
+            }
             if(cam && lx!=0.f)s.values.centered=false;
             r.x+=lx*dt*(cam?.70f:plate(s.selected)?.5f:1.2f); r.y+=ly*dt*(cam?.70f:.65f);
+            if(s.selected==Dialogue && ry)r.z=std::min(r.z,hudDepth::DialogueLimit);
             r.z-=ry*dt*1.2f; r.size+=rx*dt*(cam?4.f:.5f);
+            if(s.selected==Dialogue && ry)r.z=std::min(r.z,hudDepth::DialogueLimit);
         }
         bound(r,s.selected);publish(s);return true;
     }

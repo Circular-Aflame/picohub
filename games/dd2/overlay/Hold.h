@@ -14,12 +14,13 @@ struct Observation {
     bool airborne=false, pinned=false, guarded=false, repin=false;
     Mat4 stable{};
     double shoulderUntil=-1;
-    double groundedAt=-1;
+    double groundedAt=-1,offSince=-1;
+    bool sustained=false;
     Vec3 startRoot{};
     double lastStep=0;
     layout::Item camera=layout::Profile{}.row[0];
     float tilt=0;
-    bool centered=false,zoomCut=false;
+    bool centered=false,zoomCut=false,recallDown=false;
     Vec3 root{}, native{}, lastBack{}, turnFrom{};
     // Calibrate the level rig once. Never integrate drift from the game's follow camera.
     bool rigValid=false, releaseCut=false, refresh=false;
@@ -49,13 +50,19 @@ struct Observation {
         frameTime=now;
         turnCut=false;
         const bool down=sticks&1, right=sticks&2;
+        const bool recall=(sticks&8) && !recallDown;
+        recallDown=(sticks&8)!=0;
         // Use the actor's ground contact, not the jump button. A tap in a
         // menu or a remapped button must never freeze the scene.
         if(sticks&4)shoulderUntil=now+.35;
         const bool wasGuarded=guarded;
         if(found && valid && ground==0){
+            if(!airborne)sustained=false;
+            if(offSince<0)offSince=now;
+            sustained=sustained || now-offSince>=.095;
             airborne=true; groundedAt=-1;
         }else if(airborne){
+            offSince=-1;
             if(groundedAt<0)groundedAt=now;
             if(now-groundedAt>=.16 && (!settling || now-groundedAt>=.48)){
                 airborne=false;
@@ -66,7 +73,7 @@ struct Observation {
         // Discard releases during actions rather than queueing a landing cut.
         if((guarded || wasGuarded) && valid){
             if(!wasGuarded){stable=displayed;pinned=true;}
-            if(!down){held=false;located=false;}
+            if(!down && (sustained || now<shoulderUntil || !found)){held=false;located=false;}
             if(!guarded && held && found){
                 Vec3 d=root-startRoot;
                 if(!located || d.x*d.x+d.z*d.z>=camera.size*camera.size)startRoot=root;
@@ -99,6 +106,10 @@ struct Observation {
                 startRoot=root;located=found;lastStep=now;
             }
             return true;
+        }
+        if(recall && valid && found && !layout::open()){
+            pinned=false;repin=guarded;rigRoot=startRoot=root;
+            located=true;lastStep=now;stepCut=true;return true;
         }
         if(guarded || wasGuarded)return false;
         if(pinned && found && Len(root-Col(stable,3))>camera.size+12.f)pinned=false;
@@ -219,4 +230,31 @@ struct Observation {
 inline bool HoloBetweenEyes(unsigned left,unsigned right,unsigned cut,
                             unsigned long long newestEye,unsigned long long other){
     return cut!=0 && left!=right && (left==cut||right==cut) && newestEye>other;
+}
+
+// DD2 resolves the left stick relative to the original camera, not our pinned view.
+namespace walkview {
+inline volatile LONG angle=0,slot=-1;
+inline LONG delta(Vec3 native,Vec3 shown,Vec3 level){
+    if(shown.x*shown.x+shown.z*shown.z<.01f)shown=level;
+    if(!(native.x*native.x+native.z*native.z>.0001f) ||
+       !(shown.x*shown.x+shown.z*shown.z>.0001f))return 0;
+    float yaw=atan2f(shown.x*native.z-shown.z*native.x,shown.x*native.x+shown.z*native.z);
+    return std::isfinite(yaw)?lroundf(yaw*100000.f):0;
+}
+inline void rotate(short& x,short& y,LONG units){
+    if(!units || (!x && !y))return;
+    float a=units*.00001f,c=cosf(a),s=sinf(a);
+    float u=x*c-y*s,v=x*s+y*c;
+    float scale=32767.f/std::max(32767.f,std::max(fabsf(u),fabsf(v)));
+    x=short(lroundf(u*scale));y=short(lroundf(v*scale));
+}
+struct Packet {
+    DWORD raw=0,serial=0;short x=0,y=0;bool valid=false;
+    DWORD update(DWORD input,short lx,short ly){
+        if(!valid){serial=input;valid=true;}
+        else if(raw!=input || lx!=x || ly!=y)++serial;
+        raw=input;x=lx;y=ly;return serial;
+    }
+};
 }

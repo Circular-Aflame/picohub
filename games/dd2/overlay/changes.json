@@ -1,10 +1,39 @@
 {
   "compositor.cpp": [
     {
+      "at": 7,
+      "remove": 0,
+      "insert": [
+        "#include \"StereoStreamline.h\""
+      ]
+    },
+    {
       "at": 9,
       "remove": 0,
       "insert": [
         "#include \"Cadence.h\""
+      ]
+    },
+    {
+      "at": 12,
+      "remove": 2,
+      "insert": [
+        "ID3D12Resource* DepthBeginCopy(const FrameRecord&,ID3D12Resource*); void DepthEndCopy();",
+        "void DepthStats(long* atBarrier, long* atPresent);"
+      ]
+    },
+    {
+      "at": 18,
+      "remove": 0,
+      "insert": [
+        "Slot g_eyeDepth[2][4];"
+      ]
+    },
+    {
+      "at": 87,
+      "remove": 0,
+      "insert": [
+        "            if(ch<2){Slot& depth=g_eyeDepth[ch][&sl-&g_slots[ch][0]];if(depth.tex){depth.tex->Release();depth={};}}"
       ]
     },
     {
@@ -14,31 +43,550 @@
         "    if(g_set.vrMode==MODE_AER && hz>=89 && hz<=91 && xr::Ready() &&",
         "       InterlockedCompareExchange(&calm::pace72,0,0))hz=72.0;"
       ]
+    },
+    {
+      "at": 136,
+      "remove": 0,
+      "insert": [
+        "    // One game tick (two complete eyes) every two native 90 Hz refreshes.",
+        "    // Never halve a runtime already reporting half-rate. Keep XR on its own clock.",
+        "    static bool priorHalf=false;",
+        "    const double report=xr::ReportedHz();",
+        "    const bool half=mode==MODE_STEREO && VrFrameIsVr() && xr::Ready() && hz>=89 && hz<=91 &&",
+        "                    report>=89 && report<=91 && std::abs(report-hz)<0.5;",
+        "    if(priorHalf!=half){priorHalf=half;g_nextPresent=now;}",
+        "    if(half){period*=2;if(now.QuadPart-g_nextPresent.QuadPart>period)g_nextPresent=now;}"
+      ]
+    },
+    {
+      "at": 171,
+      "remove": 0,
+      "insert": [
+        "static volatile LONG shownPairs=0, reusedPairs=0, badPairs=0;",
+        "static bool SameTick(const int* slots){",
+        "    return twin::matches(g_slots[0][slots[0]],g_slots[1][slots[1]],MODE_STEREO,FRAME_EYE);",
+        "}"
+      ]
+    },
+    {
+      "at": 183,
+      "remove": 0,
+      "insert": [
+        "    if(rec.kind==FRAME_EYE && rec.mode==MODE_STEREO && !stereo::PassOK(rec.seq,rec.epoch,rec.eye))return;"
+      ]
+    },
+    {
+      "at": 215,
+      "remove": 1,
+      "insert": [
+        "        int mid = rec.mode==MODE_STEREO ? g_back[0] : (int)(g_middle[0] & 3);"
+      ]
+    },
+    {
+      "at": 244,
+      "remove": 4,
+      "insert": [
+        "    Slot* ds = nullptr; Slot* stereoDepth=nullptr; bool depthLocked=false;   // actual submitted depth and colour must share their producer pass",
+        "    const bool stereoScene=ch<2 && rec.mode==MODE_STEREO && !g_set.safeMode;",
+        "    if(ch<2)g_eyeDepth[ch][g_back[ch]].rec.seq=0;",
+        "    if (stereoScene || (rec.kind == FRAME_MONO && rec.mode == MODE_RECON)) {",
+        "        ID3D12Resource* dep = DepthBeginCopy(rec,bb);",
+        "        depthLocked=dep!=nullptr;"
+      ]
+    },
+    {
+      "at": 249,
+      "remove": 2,
+      "insert": [
+        "            if(!stereoScene)g_chUsed[4] = GetTickCount64();",
+        "            Slot& h=stereoScene?g_eyeDepth[ch][g_back[ch]]:g_slots[4][g_back[4]];",
+        "            if(stereoScene)h.hostValue=s.hostValue;"
+      ]
+    },
+    {
+      "at": 258,
+      "remove": 1,
+      "insert": [
+        "                if(stereoScene)stereoDepth=&h;else ds=&h;"
+      ]
+    },
+    {
+      "at": 265,
+      "remove": 0,
+      "insert": [
+        "    if(depthLocked)DepthEndCopy();"
+      ]
+    },
+    {
+      "at": 267,
+      "remove": 0,
+      "insert": [
+        "    stereo::NoteCopy(rec.seq,g_copyValue);"
+      ]
+    },
+    {
+      "at": 269,
+      "remove": 0,
+      "insert": [
+        "    if(stereoDepth){stereoDepth->copyValue=g_copyValue;stereoDepth->rec=rec;}"
+      ]
+    },
+    {
+      "at": 270,
+      "remove": 0,
+      "insert": [
+        "    static unsigned missingDepth=0;",
+        "    bool publishPicture=true;",
+        "    if(rec.kind==FRAME_MONO && rec.mode==MODE_RECON && !ds){",
+        "        ++missingDepth;",
+        "        if(missingDepth<=3)publishPicture=false;",
+        "        else { s.rec.kind=FRAME_FLAT; s.rec.mode=MODE_SCREEN; }",
+        "    }else missingDepth=0;"
+      ]
+    },
+    {
+      "at": 281,
+      "remove": 2,
+      "insert": [
+        "    auto publish=[](int channel){",
+        "        g_back[channel]=InterlockedExchange(&g_middle[channel],g_back[channel]|kNew)&3;",
+        "    };",
+        "    if(ch<2 && rec.mode==MODE_STEREO){",
+        "        // The producer still owns the left texture. Publish both only once",
+        "        // the matching right copy has been queued. No new GPU wait.",
+        "        if(ch==1){",
+        "            AcquireSRWLockExclusive(&g_slotLock);",
+        "            if(SameTick(g_back)){publish(0);publish(1);}",
+        "            else InterlockedIncrement(&badPairs);",
+        "            ReleaseSRWLockExclusive(&g_slotLock);",
+        "        }",
+        "    }else if(publishPicture)publish(ch);"
+      ]
+    },
+    {
+      "at": 289,
+      "remove": 0,
+      "insert": [
+        "bool HostTakePair(int* idx){",
+        "    AcquireSRWLockExclusive(&g_slotLock);",
+        "    struct Unlock{~Unlock(){ReleaseSRWLockExclusive(&g_slotLock);}} unlock;",
+        "    if(!g_copyFence)return false;",
+        "    auto stamp=[](const int* p)->uint64_t{return SameTick(p)?g_slots[1][p[1]].copyValue:0;};",
+        "    auto fetch=[](int* p){",
+        "        if(!(g_middle[0]&kNew) || !(g_middle[1]&kNew))return false;",
+        "        int m[2]={int(g_middle[0]&3),int(g_middle[1]&3)};",
+        "        if(!SameTick(m))return false;",
+        "        for(int i=0;i<2;i++)p[i]=InterlockedExchange(&g_middle[i],p[i])&3;",
+        "        return true;",
+        "    };",
+        "    int result=twin::take(g_front,g_cand,g_copyFence->GetCompletedValue(),stamp,fetch);",
+        "    if(!result)return false;",
+        "    for(int i=0;i<2;i++){idx[i]=g_front[i];g_slots[i][idx[i]].hostValue=~0ull;}",
+        "    if(result==2)InterlockedIncrement(&shownPairs);else InterlockedIncrement(&reusedPairs);",
+        "    return true;",
+        "}"
+      ]
+    },
+    {
+      "at": 348,
+      "remove": 0,
+      "insert": [
+        "    if(g_set.vrMode==MODE_STEREO)",
+        "        LOGI(\"Twin14: complete pairs %ld, refresh reuse %ld, rejected %ld\",",
+        "             InterlockedExchange(&shownPairs,0),InterlockedExchange(&reusedPairs,0),InterlockedExchange(&badPairs,0));"
+      ]
     }
   ],
-  "input.cpp": [
+  "compositor.h": [
+    {
+      "at": 18,
+      "remove": 0,
+      "insert": [
+        "extern Slot g_eyeDepth[2][4]; // same slot and fence ownership as each stereo colour"
+      ]
+    },
+    {
+      "at": 22,
+      "remove": 0,
+      "insert": [
+        "bool HostTakePair(int* indices);"
+      ]
+    }
+  ],
+  "d3d12hooks.cpp": [
     {
       "at": 17,
       "remove": 0,
       "insert": [
+        "#include \"DepthIdentity.h\"",
+        "depthid::Stamp VrDepthStamp(uint32_t generation);"
+      ]
+    },
+    {
+      "at": 91,
+      "remove": 1,
+      "insert": [
+        "void TallyDepth(SIZE_T dsv); void DepthPick(); void DepthReset(); void DepthFrameBoundary();"
+      ]
+    },
+    {
+      "at": 158,
+      "remove": 0,
+      "insert": [
+        "    DepthFrameBoundary(); // seal this actual Present interval even if the compositor skips it"
+      ]
+    },
+    {
+      "at": 625,
+      "remove": 0,
+      "insert": [
+        "volatile LONG g_depthWinnerCertain = 0;"
+      ]
+    },
+    {
+      "at": 672,
+      "remove": 1,
+      "insert": [
+        "    bool recon = VrActiveMode() == MODE_RECON || (VrActiveMode()==MODE_STEREO && !g_set.safeMode);"
+      ]
+    },
+    {
+      "at": 675,
+      "remove": 2,
+      "insert": [
+        "    DepthCand best{}; LONG runner=0; int n = 0; char t[200] = \"\"; size_t o = 0;",
+        "    for (auto& c : g_depthCand) if (c.res) { n++; if (c.binds > best.binds){runner=best.binds;best=c;}else runner=std::max(runner,c.binds); o += snprintf(t + o, sizeof t - o, \" %ld (%ux%u)\", c.binds, c.w, c.h); if (o >= sizeof t) o = sizeof t - 1; }"
+      ]
+    },
+    {
+      "at": 702,
+      "remove": 0,
+      "insert": [
+        "    InterlockedExchange(&g_depthWinnerCertain,recon && best.res && best.binds>=4 && best.binds>runner);"
+      ]
+    },
+    {
+      "at": 706,
+      "remove": 1,
+      "insert": [
+        "void ResetDepthIdentity();",
+        "void DepthReset() {",
+        "    ResetDepthIdentity();   // ResizeBuffers: the game is about to free and rebuild its buffers"
+      ]
+    },
+    {
+      "at": 713,
+      "remove": 2,
+      "insert": [
+        "ID3D12Resource* g_depthCap = nullptr; D3D12_RESOURCE_DESC g_depthCapDesc{}; volatile LONG c_depthCaps = 0; SRWLOCK g_depthLock = SRWLOCK_INIT;"
+      ]
+    },
+    {
+      "at": 734,
+      "remove": 1,
+      "insert": [
+        "// Only depth copies actually submitted by the game's direct queue may accompany a picture.",
+        "// The reset hook invalidates command-list identities when the allocator is reused.",
+        "SRWLOCK g_depthQueueLock=SRWLOCK_INIT;",
+        "depthid::QueueWindow g_depthWindow{};",
+        "std::unordered_map<ID3D12CommandList*,depthid::Events> g_depthCommands;",
+        "volatile LONG g_depthGeneration=1;",
+        "volatile LONG g_depthHookReady=0;",
+        "volatile LONG c_depthAccepted=0,c_depthRejected=0,c_depthNoColor=0,c_depthNoDepth=0,c_depthSequence=0,c_depthOverwrite=0;",
+        "ID3D12Resource* g_sealedDepthSource=nullptr;",
+        "typedef HRESULT(STDMETHODCALLTYPE* PFN_ListReset)(ID3D12GraphicsCommandList*,ID3D12CommandAllocator*,ID3D12PipelineState*);",
+        "typedef void(STDMETHODCALLTYPE* PFN_ExecuteLists)(ID3D12CommandQueue*,UINT,ID3D12CommandList*const*);",
+        "PFN_ListReset o_ListReset=nullptr;",
+        "PFN_ExecuteLists o_ExecuteLists=nullptr;",
+        "bool RecordIdentity(ID3D12GraphicsCommandList* list,ID3D12Resource* resource,ID3D12Resource* capture,bool depth){",
+        "    if(!g_depthHookReady)return false;",
+        "    const auto stamp=VrDepthStamp(static_cast<uint32_t>(InterlockedCompareExchange(&g_depthGeneration,0,0)));",
+        "    if(!stamp.valid())return false;",
+        "    AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "    if(g_depthCommands.size()>4096 && !g_depthCommands.count(list)){g_depthWindow.active.ambiguous=true;ReleaseSRWLockExclusive(&g_depthQueueLock);return false;}",
+        "    g_depthCommands[list].add({stamp,reinterpret_cast<uintptr_t>(resource),reinterpret_cast<uintptr_t>(capture)},depth);",
+        "    ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "    return true;",
+        "}",
+        "HRESULT STDMETHODCALLTYPE H_ListReset(ID3D12GraphicsCommandList* list,ID3D12CommandAllocator* allocator,ID3D12PipelineState* state){",
+        "    if(!t_ownCommands && g_depthHookReady){",
+        "        AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "        g_depthCommands.erase(list);",
+        "        ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "    }",
+        "    return o_ListReset(list,allocator,state);",
+        "}",
+        "void STDMETHODCALLTYPE H_ExecuteLists(ID3D12CommandQueue* queue,UINT count,ID3D12CommandList*const* lists){",
+        "    if(t_ownCommands || !g_depthHookReady){o_ExecuteLists(queue,count,lists);return;}",
+        "    AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "    o_ExecuteLists(queue,count,lists);",
+        "    for(UINT i=0;i<count;++i){",
+        "        auto it=g_depthCommands.find(lists[i]);",
+        "        if(it==g_depthCommands.end())continue;",
+        "        g_depthWindow.submit(it->second,queue==g_gameQueue);",
+        "        // A closed list may be submitted again without Reset. Retain its identity until Reset.",
+        "    }",
+        "    ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "}",
+        "void DepthFrameBoundary(){",
+        "    AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "    g_depthWindow.seal();",
+        "    g_sealedDepthSource=g_depthWinnerCertain?g_sceneDepth:nullptr;",
+        "    ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "}",
+        "void ResetDepthIdentity(){",
+        "    AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "    g_depthWindow.reset();g_sealedDepthSource=nullptr;InterlockedExchange(&g_depthWinnerCertain,0);",
+        "    InterlockedExchange(&g_depthGeneration,static_cast<LONG>(g_depthWindow.generation));",
+        "    ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "}",
+        ""
+      ]
+    },
+    {
+      "at": 788,
+      "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 792,
+      "remove": 1,
+      "insert": [
+        "    if (t_ownCommands || (VrActiveMode()!=MODE_RECON && (VrActiveMode()!=MODE_STEREO || g_set.safeMode)) || !b) return;"
+      ]
+    },
+    {
+      "at": 794,
+      "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 798,
+      "remove": 1,
+      "insert": [
+        "        if(t.StateAfter==D3D12_RESOURCE_STATE_PRESENT && t.StateBefore!=D3D12_RESOURCE_STATE_PRESENT && IsBackBuffer(t.pResource))",
+        "            RecordIdentity(l,t.pResource,nullptr,false);",
+        "        if (!scene || t.pResource != scene || (t.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES && t.Subresource != 0)) continue;"
+      ]
+    },
+    {
+      "at": 811,
+      "remove": 0,
+      "insert": [
+        "        if(!RecordIdentity(l,t.pResource,cap,true))continue;"
+      ]
+    },
+    {
+      "at": 812,
+      "remove": 2,
+      "insert": [
+        "        InterlockedIncrement(&c_depthCaps);",
+        "        // Continue looking for the last back-buffer transition in this list.",
+        ""
+      ]
+    },
+    {
+      "at": 868,
+      "remove": 0,
+      "insert": [
+        "    D3D12_COMMAND_QUEUE_DESC qd{};qd.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;",
+        "    ID3D12CommandQueue* queue=nullptr;",
+        "    bool queueHook=false;",
+        "    if(SUCCEEDED(dev->CreateCommandQueue(&qd,__uuidof(ID3D12CommandQueue),(void**)&queue))){",
+        "        void** qv=*(void***)queue;",
+        "        queueHook=MH_CreateHook(qv[10],(void*)H_ExecuteLists,(void**)&o_ExecuteLists)==MH_OK && MH_EnableHook(qv[10])==MH_OK;",
+        "        queue->Release();",
+        "    }",
+        "    bool resetHook=MH_CreateHook(lv[10],(void*)H_ListReset,(void**)&o_ListReset)==MH_OK && MH_EnableHook(lv[10])==MH_OK;",
+        "    InterlockedExchange(&g_depthHookReady,queueHook && resetHook);",
+        "    LOGI(\"Depth20: queue submission %s, list reset %s\",queueHook?\"installed\":\"FAILED\",resetHook?\"installed\":\"FAILED\");"
+      ]
+    },
+    {
+      "at": 971,
+      "remove": 22,
+      "insert": [
+        "// Hold the submission lock until the compositor copy is enqueued. A subsequent",
+        "// game's depth copy must never overtake this copy to the host transport texture.",
+        "ID3D12Resource* DepthBeginCopy(const FrameRecord& rec,ID3D12Resource* back){",
+        "    AcquireSRWLockExclusive(&g_depthQueueLock);",
+        "    auto& sealed=g_depthWindow.sealed;",
+        "    AcquireSRWLockExclusive(&g_depthLock);",
+        "    auto cap=g_depthCap;",
+        "    bool ok=g_depthHookReady && cap && g_sealedDepthSource &&",
+        "        g_depthWindow.accept(rec.seq,rec.epoch,reinterpret_cast<uintptr_t>(g_sealedDepthSource),",
+        "            reinterpret_cast<uintptr_t>(back),reinterpret_cast<uintptr_t>(cap));",
+        "    if(ok){InterlockedIncrement(&c_depthAccepted);return cap;}",
+        "    InterlockedIncrement(&c_depthRejected);",
+        "    if(!sealed.depth.valid())InterlockedIncrement(&c_depthNoDepth);",
+        "    if(!sealed.color.valid())InterlockedIncrement(&c_depthNoColor);",
+        "    if(sealed.depth.valid() && sealed.color.valid() && (sealed.ambiguous || sealed.depth.stamp.pass!=rec.seq ||",
+        "        sealed.color.stamp.pass!=rec.seq))InterlockedIncrement(&c_depthSequence);",
+        "    if(g_depthWindow.sealedWrites!=g_depthWindow.depthWrites)InterlockedIncrement(&c_depthOverwrite);",
+        "    static unsigned samples=0;",
+        "    if(++samples<=12)LOGI(\"Depth20: rejected rec %llu epoch %u depth %llu colour %llu ambiguity %d source %p selected %p back %p expected %p\",",
+        "       (unsigned long long)rec.seq,rec.epoch,(unsigned long long)sealed.depth.stamp.pass,",
+        "       (unsigned long long)sealed.color.stamp.pass,(int)sealed.ambiguous,(void*)sealed.depth.resource,",
+        "       g_sealedDepthSource,(void*)sealed.color.resource,back);",
+        "    ReleaseSRWLockExclusive(&g_depthLock);",
+        "    ReleaseSRWLockExclusive(&g_depthQueueLock);",
+        "    return nullptr;"
+      ]
+    },
+    {
+      "at": 994,
+      "remove": 1,
+      "insert": [
+        "void DepthEndCopy(){ReleaseSRWLockExclusive(&g_depthLock);ReleaseSRWLockExclusive(&g_depthQueueLock);}",
+        "void DepthStats(long* atBarrier,long* atPresent){",
+        "    *atBarrier=InterlockedExchange(&c_depthCaps,0);*atPresent=0;",
+        "    long yes=InterlockedExchange(&c_depthAccepted,0),no=InterlockedExchange(&c_depthRejected,0);",
+        "    if(yes || no)LOGI(\"Depth20: accepted %ld rejected %ld | no depth %ld no colour %ld sequence/ambiguity %ld overwritten %ld\",",
+        "        yes,no,InterlockedExchange(&c_depthNoDepth,0),InterlockedExchange(&c_depthNoColor,0),",
+        "        InterlockedExchange(&c_depthSequence,0),InterlockedExchange(&c_depthOverwrite,0));",
+        "}"
+      ]
+    }
+  ],
+  "input.cpp": [
+    {
+      "at": 16,
+      "remove": 0,
+      "insert": [
+        "#include \"Layout.h\"",
+        "#include \"PicoRightPad.h\"",
+        "#include <cstring>",
+        "namespace picopad {",
+        "namespace {",
+        "SRWLOCK lock=SRWLOCK_INIT;",
+        "Mapper mapper;",
+        "XINPUT_GAMEPAD latest{};",
+        "bool active=false;",
+        "ULONGLONG updated=0;",
+        "struct Packet {XINPUT_GAMEPAD previous{};DWORD serial=0;bool valid=false;};",
+        "Packet combined[4];",
+        "}",
+        "void Publish(const Sample& sample){",
+        "    AcquireSRWLockExclusive(&lock);",
+        "    latest=mapper.map(sample,layout::open());active=sample.active;updated=GetTickCount64();",
+        "    ReleaseSRWLockExclusive(&lock);",
+        "}",
+        "bool Available(){",
+        "    AcquireSRWLockShared(&lock);",
+        "    bool yes=active && GetTickCount64()-updated<250;",
+        "    ReleaseSRWLockShared(&lock);return yes;",
+        "}",
+        "bool Merge(DWORD slot,XINPUT_STATE* out,DWORD result){",
+        "    if(slot!=0||!out)return false;",
+        "    AcquireSRWLockExclusive(&lock);",
+        "    if(!active || GetTickCount64()-updated>=250){",
+        "        combined[slot].valid=false;",
+        "        ReleaseSRWLockExclusive(&lock);return false;",
+        "    }",
+        "    if(result!=ERROR_SUCCESS)ZeroMemory(out,sizeof *out);",
+        "    auto& g=out->Gamepad;",
+        "    g.wButtons|=latest.wButtons;",
+        "    g.bLeftTrigger=std::max(g.bLeftTrigger,latest.bLeftTrigger);",
+        "    g.bRightTrigger=std::max(g.bRightTrigger,latest.bRightTrigger);",
+        "    if(abs(int(latest.sThumbLX))>4000||abs(int(latest.sThumbLY))>4000){g.sThumbLX=latest.sThumbLX;g.sThumbLY=latest.sThumbLY;}",
+        "    if(abs(int(latest.sThumbRX))>4000||abs(int(latest.sThumbRY))>4000){g.sThumbRX=latest.sThumbRX;g.sThumbRY=latest.sThumbRY;}",
+        "    auto& p=combined[slot];",
+        "    if(!p.valid){p.serial=out->dwPacketNumber+1;p.valid=true;p.previous=g;}",
+        "    else if(memcmp(&g,&p.previous,sizeof g)!=0){++p.serial;p.previous=g;}",
+        "    out->dwPacketNumber=p.serial;",
+        "    ReleaseSRWLockExclusive(&lock);return true;",
+        "}",
+        "}"
+      ]
+    },
+    {
+      "at": 17,
+      "remove": 0,
+      "insert": [
+        "",
+        "",
         "#include \"Hold.h\"",
         "#include \"Edit.h\"",
         "volatile LONG holoInput = -1;"
       ]
     },
     {
+      "at": 25,
+      "remove": 0,
+      "insert": [
+        "typedef DWORD(WINAPI* PFN_XInputGetCapabilities)(DWORD,DWORD,XINPUT_CAPABILITIES*);",
+        "PFN_XInputGetCapabilities o_XInputGetCapabilities=nullptr;",
+        "DWORD ReadPadState(DWORD i,XINPUT_STATE* s){",
+        "    DWORD r=o_XInputGetState?o_XInputGetState(i,s):ERROR_DEVICE_NOT_CONNECTED;",
+        "    return picopad::Merge(i,s,r)?ERROR_SUCCESS:r;",
+        "}",
+        "DWORD WINAPI H_XInputGetCapabilities(DWORD i,DWORD flags,XINPUT_CAPABILITIES* caps){",
+        "    DWORD r=o_XInputGetCapabilities(i,flags,caps);",
+        "    if(r==ERROR_SUCCESS || !caps || i!=0 || !picopad::Available())return r;",
+        "    ZeroMemory(caps,sizeof *caps);",
+        "    caps->Type=XINPUT_DEVTYPE_GAMEPAD;caps->SubType=XINPUT_DEVSUBTYPE_GAMEPAD;",
+        "    caps->Gamepad.wButtons=0xf3ff;",
+        "    caps->Gamepad.bLeftTrigger=caps->Gamepad.bRightTrigger=255;",
+        "    caps->Gamepad.sThumbLX=caps->Gamepad.sThumbLY=caps->Gamepad.sThumbRX=caps->Gamepad.sThumbRY=32767;",
+        "    return ERROR_SUCCESS;",
+        "}"
+      ]
+    },
+    {
+      "at": 43,
+      "remove": 1,
+      "insert": [
+        "    DWORD r = ReadPadState(i, s);"
+      ]
+    },
+    {
       "at": 46,
       "remove": 1,
       "insert": [
+        "    if(i<4 && LONG(i)==InterlockedCompareExchange(&walkview::slot,-1,-1) &&",
+        "       InterlockedCompareExchange(&layout::ready,0,0) && !layout::open() && !panel::IsOpen() &&",
+        "       InterlockedCompareExchange(&layout::blocked,-1,-1)<0){",
+        "        walkview::rotate(s->Gamepad.sThumbLX,s->Gamepad.sThumbLY,InterlockedCompareExchange(&walkview::angle,0,0));",
+        "    }",
         "    if(InterlockedCompareExchange(&layout::zoomSlot,-1,-1)==(LONG)i &&",
         "       InterlockedCompareExchange(&layout::ready,0,0) &&",
-        "       s->Gamepad.bLeftTrigger<32 && s->Gamepad.bRightTrigger<32){",
+        "       (s->Gamepad.bLeftTrigger<32 || s->Gamepad.bRightTrigger>=32)){",
         "        auto& g=s->Gamepad;",
         "        const bool zoom=InterlockedCompareExchange(&layout::zoomHeld,0,0)!=0;",
         "        if(zoom || layout::ZoomStick::mask(g.sThumbRX,g.sThumbRY))g.sThumbRX=0;",
         "        g.sThumbRY=0;",
         "    }",
         "    if (panel::IsOpen() || InterlockedCompareExchange(&layout::blocked,-1,-1)==(LONG)i) {"
+      ]
+    },
+    {
+      "at": 52,
+      "remove": 0,
+      "insert": [
+        "    }",
+        "    // Even a held physical stick can change direction when the head turns.",
+        "    if(i<4){",
+        "        static SRWLOCK lock=SRWLOCK_INIT;",
+        "        static walkview::Packet packets[4]{};",
+        "        AcquireSRWLockExclusive(&lock);",
+        "        s->dwPacketNumber=packets[i].update(s->dwPacketNumber,s->Gamepad.sThumbLX,s->Gamepad.sThumbLY);",
+        "        ReleaseSRWLockExclusive(&lock);"
+      ]
+    },
+    {
+      "at": 97,
+      "remove": 0,
+      "insert": [
+        "    void* xc=x?(void*)GetProcAddress(x,\"XInputGetCapabilities\"):nullptr;",
+        "    if(xc && MH_CreateHook(xc,(void*)H_XInputGetCapabilities,(void**)&o_XInputGetCapabilities)==MH_OK && MH_EnableHook(xc)==MH_OK)",
+        "        LOGI(\"RightPad31: virtual controller capability hook ready\");"
+      ]
+    },
+    {
+      "at": 168,
+      "remove": 1,
+      "insert": [
+        "void HkMode() { g_set.vrMode = g_set.vrMode==MODE_RECON ? MODE_STEREO : MODE_RECON; LOGI(\"hotkey: stereo method %s\", kModeNames[g_set.vrMode]); }"
       ]
     },
     {
@@ -63,7 +611,8 @@
       "remove": 0,
       "insert": [
         "    layout::Editor editor;",
-        "    editor.requestExit=RequestGameExit;"
+        "    editor.requestExit=RequestGameExit;",
+        "    editor.switchRender=HkMode;"
       ]
     },
     {
@@ -77,10 +626,18 @@
       ]
     },
     {
-      "at": 199,
+      "at": 198,
+      "remove": 2,
+      "insert": [
+        "            if (havePad && ReadPadState(padSlot, &xs) == ERROR_SUCCESS) pad = PadBits(xs);",
+        "            else if (havePad || now - lastPadScan > 1000) {"
+      ]
+    },
+    {
+      "at": 201,
       "remove": 1,
       "insert": [
-        "            else if (havePad || now - lastPadScan > 1000) {"
+        "                for (DWORD i = 0; i < 4; i++) if (ReadPadState(i, &xs) == ERROR_SUCCESS) { padSlot = i; havePad = true; pad = PadBits(xs); break; }"
       ]
     },
     {
@@ -120,7 +677,8 @@
         "        static bool pushed=false, turning=false;",
         "        static layout::ZoomStick zoom;",
         "        const bool eligible=focused && havePad && !panel::IsOpen();",
-        "        if(editor.poll(eligible,havePad,padSlot,xs.Gamepad,now)){",
+        "        InterlockedExchange(&walkview::slot,eligible?LONG(padSlot):-1);",
+        "        if(editor.poll(eligible && xr::Ready(),havePad,padSlot,xs.Gamepad,now)){",
         "            pushed=turning=false;",
         "            zoom.sample(false,0,0);",
         "            InterlockedExchange(&layout::zoomSlot,-1);InterlockedExchange(&layout::zoomHeld,0);",
@@ -133,22 +691,38 @@
         "        const long long rx=xs.Gamepad.sThumbRX, ry=xs.Gamepad.sThumbRY;",
         "        const long long edge=turning?5500:8500;",
         "        const bool play=eligible && InterlockedCompareExchange(&layout::ready,0,0) &&",
-        "                        xs.Gamepad.bLeftTrigger<32 && xs.Gamepad.bRightTrigger<32;",
-        "        int click=zoom.sample(play,(int)rx,(int)ry);",
+        "                        (xs.Gamepad.bLeftTrigger<32 || xs.Gamepad.bRightTrigger>=32);",
+        "        int click=zoom.sample(play,(int)rx,(int)ry,pushed || xs.Gamepad.bRightTrigger>=32 || (xs.Gamepad.wButtons & (XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)));",
         "        if(click)editor.stepZoom(click);",
         "        bool vertical=abs(zoom.gesture)==1;",
         "        InterlockedExchange(&layout::zoomHeld,vertical?1:0);",
         "        InterlockedExchange(&layout::zoomSlot,play && zoom.neutral?(LONG)padSlot:-1);",
         "        turning=eligible && !vertical && (!play || !layout::ZoomStick::mask((int)rx,(int)ry)) && rx*rx>=edge*edge;",
         "        const int shoulder=(xs.Gamepad.wButtons & (XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER))?4:0;",
-        "        InterlockedExchange(&holoInput,eligible ? ((pushed?1:0)|(turning?2:0)|shoulder) : -1);"
+        "        InterlockedExchange(&holoInput,eligible ? ((pushed?1:0)|(turning?2:0)|(zoom.recall?8:0)|shoulder) : -1);"
       ]
     }
   ],
   "layers.cpp": [
     {
+      "at": 27,
+      "remove": 0,
+      "insert": [
+        "#include \"re.h\"",
+        "#include \"StereoStreamline.h\""
+      ]
+    },
+    {
+      "at": 28,
+      "remove": 0,
+      "insert": [
+        "#include \"StableVP.h\"",
+        "extern bool Stereo26Tangents(twin::Pass,float*);"
+      ]
+    },
+    {
       "at": 38,
-      "remove": 6,
+      "remove": 0,
       "insert": [
         "    // Use the layout verified in three successful logs for this exact DD2 build.",
         "    // Do not try to interpret unrelated renderer fields as managed objects.",
@@ -159,14 +733,14 @@
         "    if (nt->FileHeader.TimeDateStamp != 0x6ae0ce34u) {",
         "        static bool warned = false;",
         "        if (!warned) { LOGW(\"layers: game build changed, skipping optional render layers\"); warned = true; }",
-        "        return nullptr;"
+        "        return nullptr;",
+        "    }"
       ]
     },
     {
-      "at": 45,
-      "remove": 1,
+      "at": 39,
+      "remove": 7,
       "insert": [
-        "    void* r = tdb::NativeSingleton(\"via.render.Renderer\");",
         "    constexpr size_t key = 0x25c0;",
         "    if (!r || !Ok((char*)r + key, sizeof(void*))) return nullptr;",
         "    void* p = Rd<void*>(r, key);",
@@ -190,6 +764,94 @@
         "    LOGI(\"layers: verified child layers (%u under the root)\", n);",
         "    return true;"
       ]
+    },
+    {
+      "at": 193,
+      "remove": 0,
+      "insert": [
+        "static volatile LONG hRead[2]{}, hReset=0, hMismatch=0, hNoEye=0, hLate=0;",
+        "struct SavedBlock {void* layer;void* block;twin::History history;};",
+        "static SavedBlock historySlots[512]{};",
+        "static SRWLOCK historyLock=SRWLOCK_INIT;",
+        "// Only touch a validated block after confirming the engine's actual scene eye.",
+        "// Invalidating a lane seeds its transform from this view, never the other eye.",
+        "static void StereoPrevious(void* layer,void* block,twin::Pass pass){",
+        "    auto* current=static_cast<float*>(block);",
+        "    float tmp[16],t[4];",
+        "    if(VrActiveMode()==MODE_STEREO && Stereo26Tangents(pass,t) && stablevp::remove(current,t,tmp)){",
+        "        current=tmp;",
+        "        LOG_ONCE(\"Stereo26: unjittered eye history\");",
+        "    }",
+        "    float old[16]; bool found=false,carry=false;",
+        "    AcquireSRWLockExclusive(&historyLock);",
+        "    for(auto& s:historySlots){",
+        "        if(!s.layer){s.layer=layer;s.block=block;}",
+        "        if(s.layer==layer && s.block==block){",
+        "            found=true;carry=s.history.resolve(pass,current,old);break;",
+        "        }",
+        "    }",
+        "    ReleaseSRWLockExclusive(&historyLock);",
+        "    if(!found){InterlockedIncrement(&hNoEye);return;}",
+        "    memcpy((char*)block+kOldVP,old,64);",
+        "    InterlockedIncrement(carry?&hRead[pass.eye]:&hReset);",
+        "    InterlockedIncrement(&c_fixed);",
+        "}"
+      ]
+    },
+    {
+      "at": 209,
+      "remove": 0,
+      "insert": [
+        "    const twin::Pass before=VrTwinPass();"
+      ]
+    },
+    {
+      "at": 212,
+      "remove": 0,
+      "insert": [
+        "    if(before.valid() && (VrActiveMode()==MODE_STEREO || g_set.eyeHistory)){",
+        "        const auto after=VrTwinPass();",
+        "        static void* getEye=tdb::FindMethod(\"via.render.layer.Scene\",\"get_DistortionType\",true);",
+        "        if(!after.same(before)){InterlockedIncrement(&hLate);return ret;}",
+        "        if(!getEye || !Ok(layer,0x40) || !tdb::IsA(layer,\"via.render.layer.Scene\")){",
+        "            InterlockedIncrement(&hNoEye);return ret;",
+        "        }",
+        "        const int actual=int(tdb::Call<uint32_t>(getEye,layer)&255);",
+        "        if(VrActiveMode()==MODE_STEREO){",
+        "            if(actual!=0 || re::StereoOutputEye()!=before.eye){InterlockedIncrement(&hMismatch);stereo::Fault(\"scene layer output identity changed\");return ret;}",
+        "        }else if(actual!=before.eye+1){InterlockedIncrement(&hMismatch);return ret;}",
+        "        for(int i=0;i<n;i++)if(LooksLikeSceneInfo(info[i]))StereoPrevious(layer,info[i],before);",
+        "        if(refs->empty())RefsFor(layer,true);",
+        "        return ret;",
+        "    }"
+      ]
+    },
+    {
+      "at": 225,
+      "remove": 0,
+      "insert": [
+        "    // Each normal render output keeps the ordinary engine post-processing path.",
+        "    if(VrActiveMode()==MODE_STEREO)return o_PostDraw(layer,a,b,c);"
+      ]
+    },
+    {
+      "at": 228,
+      "remove": 1,
+      "insert": [
+        "    if (!(VrActiveMode()==MODE_STEREO || g_set.eyeHistory) || !getD || !setD || !VrFrameIsEye() || GraphicsChanging() || !Ok(scene, 0x40) || !tdb::IsA(scene, \"via.render.layer.Scene\")) return o_PostDraw(layer, a, b, c);   // beta54: still a scene layer (the tree can be rebuilt)"
+      ]
+    },
+    {
+      "at": 309,
+      "remove": 1,
+      "insert": [
+        "void Stats(long* fixed, long* overlay) {",
+        "    if(g_set.vrMode==MODE_STEREO)",
+        "        LOGI(\"Twin14: previous VP left %ld right %ld seeded %ld eye mismatch %ld unavailable %ld late %ld post %ld\",",
+        "        InterlockedExchange(&hRead[0],0),InterlockedExchange(&hRead[1],0),InterlockedExchange(&hReset,0),",
+        "        InterlockedExchange(&hMismatch,0),InterlockedExchange(&hNoEye,0),InterlockedExchange(&hLate,0),InterlockedExchange(&c_postFix,0));",
+        "     *fixed = InterlockedExchange(&c_fixed, 0); *overlay = InterlockedExchange(&c_overlay, 0); }"
+      ]
     }
   ],
   "panel.cpp": [
@@ -197,7 +859,10 @@
       "at": 19,
       "remove": 0,
       "insert": [
-        "#include \"Layout.h\""
+        "#include \"Layout.h\"",
+        "#include \"CaptureSequence.h\"",
+        "#include \"HudOcclusion.h\"",
+        "#include \"PicoRightPad.h\""
       ]
     },
     {
@@ -264,10 +929,19 @@
   ],
   "re.cpp": [
     {
+      "at": 0,
+      "remove": 0,
+      "insert": [
+        "#include \"LightingScope.h\""
+      ]
+    },
+    {
       "at": 17,
       "remove": 0,
       "insert": [
+        "#include \"StereoStreamline.h\"",
         "#include \"Layout.h\"",
+        "bool VrDirectorActive();",
         "bool VrLayoutFrame(const float canvas[2],Mat4* world,int group,const layout::Tag* target,const layout::Widget* widget);"
       ]
     },
@@ -303,6 +977,25 @@
       "remove": 0,
       "insert": [
         "}",
+        "cinema::Signals StorySignals(){",
+        "    cinema::Signals s{};",
+        "    if(tdb::Version()!=83 || !M.camMgrInstance || !M.currentController)return s;",
+        "    void* cm=tdb::CallStatic<void*>(M.camMgrInstance);",
+        "    void* ctrl=cm?tdb::Call<void*>(M.currentController,cm,0):nullptr;",
+        "    s.cut=ctrl && tdb::IsA(ctrl,\"app.CutSceneCameraController\");",
+        "    s.talk=ctrl && tdb::IsA(ctrl,\"app.TalkCameraController\");",
+        "    static auto inst=tdb::FindMethod(\"app.GuiManager\",\"get_Instance\",true);",
+        "    static auto movie=tdb::FindMethod(\"app.GuiManager\",\"isDispMovieScreen\",true);",
+        "    static auto pause=tdb::FindMethod(\"app.GuiManager\",\"isDispCutScenePause\",true);",
+        "    static auto menu=tdb::FindMethod(\"app.GuiManager\",\"isDispMenuUI\",true);",
+        "    void* gui=inst?tdb::CallStatic<void*>(inst):nullptr;",
+        "    if(!gui || !movie || !pause || !menu)return s;",
+        "    s.known=true;",
+        "    s.movie=tdb::Call<bool>(movie,gui);",
+        "    s.cutMenu=tdb::Call<bool>(pause,gui);",
+        "    s.menu=tdb::Call<bool>(menu,gui);",
+        "    return s;",
+        "}",
         "bool ChoiceCameraActive(){",
         "    if(!M.camMgrInstance || !M.currentController)return false;",
         "    void* cm=tdb::CallStatic<void*>(M.camMgrInstance);",
@@ -324,6 +1017,182 @@
         "    return GetTransformPosition(ArisenTransform(),p) &&",
         "           std::isfinite(p->x) && std::isfinite(p->y) && std::isfinite(p->z);",
         "}"
+      ]
+    },
+    {
+      "at": 405,
+      "remove": 1,
+      "insert": [
+        "namespace {",
+        "int g_lastEyeMode=-2;",
+        "void* g_eyeModeCam=nullptr;",
+        "void* stereoOutputOwner=nullptr;",
+        "uint32_t savedOutputID=1;",
+        "volatile LONG verifiedOutputEye=-1;",
+        "}",
+        "int StereoOutputEye(){return InterlockedCompareExchange(&verifiedOutputEye,0,0);}",
+        "static bool AssignStereoOutput(void* output,int eye){",
+        "    static void* getID=tdb::FindMethod(\"via.render.RenderOutput\",\"get_RenderOutputID\",true);",
+        "    static void* setID=tdb::FindMethod(\"via.render.RenderOutput\",\"set_RenderOutputID\",true);",
+        "    static void* getCount=tdb::FindMethod(\"via.render.Renderer\",\"get_RenderOutputIDCount\",true);",
+        "    bool stereoEye=eye>=0 && VrActiveMode()==MODE_STEREO;",
+        "    if(stereoOutputOwner && (!stereoEye || output!=stereoOutputOwner)){",
+        "        if(setID && scan::Readable(stereoOutputOwner,0x40) && tdb::IsA(stereoOutputOwner,\"via.render.RenderOutput\"))",
+        "            tdb::Call<void*>(setID,stereoOutputOwner,savedOutputID);",
+        "        stereoOutputOwner=nullptr;",
+        "    }",
+        "    InterlockedExchange(&verifiedOutputEye,-1);",
+        "    if(!stereoEye)return true;",
+        "    if(!output || !getID || !setID || !getCount || tdb::CallStatic<uint32_t>(getCount)<2)return false;",
+        "    if(!stereoOutputOwner){",
+        "        savedOutputID=tdb::Call<uint32_t>(getID,output);",
+        "        if(savedOutputID!=1)return false; // primary camera must own the primary output",
+        "        stereoOutputOwner=output;",
+        "    }",
+        "    // GUI and title artwork are routed to the primary output. Eye identity and DLSS remain independent.",
+        "    uint32_t id=1u;",
+        "    if(tdb::Call<uint32_t>(getID,output)!=id)tdb::Call<void*>(setID,output,id);",
+        "    if(tdb::Call<uint32_t>(getID,output)!=id)return false;",
+        "    InterlockedExchange(&verifiedOutputEye,eye);",
+        "    return true;",
+        "}"
+      ]
+    },
+    {
+      "at": 410,
+      "remove": 0,
+      "insert": [
+        "    if(!AssignStereoOutput(ro,eye))stereo::Fault(\"engine render output identity rejected\");"
+      ]
+    },
+    {
+      "at": 412,
+      "remove": 1,
+      "insert": [
+        "    int mode = eye < 0 || VrActiveMode()==MODE_STEREO ? 0 : eye + 1;                         // via.render.DistortionType: None 0, Left 1, Right 2"
+      ]
+    },
+    {
+      "at": 416,
+      "remove": 0,
+      "insert": [
+        "// The DD2 display menu's LensDistortionSetting and runtime chromatic",
+        "// aberration are independent. Apply before the pair, never between eyes.",
+        "void StereoLens37(bool vr) {",
+        "    static void* getRC=tdb::FindMethod(\"via.render.Renderer\",\"get_RenderConfig\",true);",
+        "    static void* getCA=tdb::FindMethod(\"via.render.RenderConfig\",\"get_ChromaticAberration\",true);",
+        "    static void* setCA=tdb::FindMethod(\"via.render.RenderConfig\",\"set_ChromaticAberration\",true);",
+        "    static void* changed=nullptr;",
+        "    static ULONGLONG next=0;",
+        "    auto now=GetTickCount64();",
+        "    if(!getRC || !getCA || !setCA || (!vr && !changed) || (vr && now<next))return;",
+        "    next=vr?now+250:0;",
+        "    void* renderer=tdb::NativeSingleton(\"via.render.Renderer\");",
+        "    void* rc=renderer?tdb::Call<void*>(getRC,renderer):nullptr;",
+        "    if(!rc || !scan::Readable(rc,0x10))return;",
+        "    if(changed!=rc)changed=nullptr;",
+        "    bool on=tdb::Call<bool>(getCA,rc);",
+        "    if(vr && on){",
+        "        tdb::Call<void*>(setCA,rc,false);",
+        "        if(!tdb::Call<bool>(getCA,rc)){",
+        "            changed=rc;",
+        "            LOG_ONCE(\"Lens37: RenderConfig chromatic aberration true -> false verified\");",
+        "        }else LOG_ONCE(\"Lens37: RenderConfig refused override\");",
+        "    }else if(!vr && changed){",
+        "        if(!on)tdb::Call<void*>(setCA,rc,true);",
+        "        changed=nullptr;",
+        "    }",
+        "}"
+      ]
+    },
+    {
+      "at": 523,
+      "remove": 1,
+      "insert": [
+        "    if (!get || !set) {",
+        "        if(on){LOG_ONCE(\"Twin14: delay control unavailable\");}",
+        "        return;",
+        "    }"
+      ]
+    },
+    {
+      "at": 528,
+      "remove": 0,
+      "insert": [
+        "        if(tdb::CallStatic<bool>(get)){LOG_ONCE(\"Twin14: delay still active\");}",
+        "        else {LOG_ONCE(\"Twin14: delay off confirmed\");}"
+      ]
+    },
+    {
+      "at": 533,
+      "remove": 0,
+      "insert": [
+        "// DD2 uses temporal, screen-space visibility effects whose shared internal",
+        "// history does not follow the independently rendered eye. A/B tests show AO",
+        "// and contact shadows are major contributors to binocular brightness errors.",
+        "// Disable those two effects only during same-frame stereo gameplay.",
+        "namespace {",
+        "struct StereoLightSetting {",
+        "    const char* name;",
+        "    stereolighting::Option scope;",
+        "    void* getter = nullptr;",
+        "    void* setter = nullptr;",
+        "};",
+        "StereoLightSetting stereoLightSettings[] = {",
+        "    {\"AOSetting\", {5, 0, 5}},             // via.render.RenderConfig.Quality.NONE",
+        "    {\"ContactShadowSetting\", {0, 0, 2}},  // via.render.RenderConfig.OptionSetting.OFF",
+        "};",
+        "",
+        "void ApplyStereoLighting(bool active) {",
+        "    static void* configGetter = tdb::FindMethod(\"via.render.Renderer\", \"get_RenderConfig\", true);",
+        "    static bool resolved = false;",
+        "    static void* lastConfig = nullptr;",
+        "    static bool previousActive = false;",
+        "    if (!resolved) {",
+        "        for (auto& item : stereoLightSettings) {",
+        "            const std::string get = std::string(\"get_\") + item.name;",
+        "            const std::string set = std::string(\"set_\") + item.name;",
+        "            item.getter = tdb::FindMethod(\"via.render.RenderConfig\", get.c_str(), true);",
+        "            item.setter = tdb::FindMethod(\"via.render.RenderConfig\", set.c_str(), true);",
+        "        }",
+        "        resolved = true;",
+        "    }",
+        "    if (!active && !previousActive) return;",
+        "    auto* renderer = tdb::NativeSingleton(\"via.render.Renderer\");",
+        "    void* config = configGetter && renderer ? tdb::Call<void*>(configGetter, renderer) : nullptr;",
+        "    if (!config) {",
+        "        LOG_ONCE(\"Stereo28: RenderConfig unavailable; lighting override deferred\");",
+        "        return;",
+        "    }",
+        "    if (config != lastConfig) {",
+        "        for (auto& item : stereoLightSettings) item.scope.NewRenderer();",
+        "        lastConfig = config;",
+        "    }",
+        "    for (auto& item : stereoLightSettings) {",
+        "        if (!item.getter || !item.setter) continue;",
+        "        const int current = tdb::Call<int>(item.getter, config);",
+        "        if (!item.scope.Valid(current)) {",
+        "            LOG_ONCE(\"Stereo28: unexpected render setting enum\");",
+        "            continue;",
+        "        }",
+        "        const int desired = active ? item.scope.Enter(current) : item.scope.Leave(current);",
+        "        if (desired == current) continue;",
+        "        tdb::Call<void*>(item.setter, config, desired);",
+        "        const int actual = tdb::Call<int>(item.getter, config);",
+        "        LOGI(\"Stereo28: %s %d -> %d (actual %d, stereo %d)\", item.name, current, desired, actual, int(active));",
+        "    }",
+        "    previousActive = active;",
+        "}",
+        "} // namespace",
+        ""
+      ]
+    },
+    {
+      "at": 534,
+      "remove": 1,
+      "insert": [
+        "    ApplyStereoLighting(vr && stereo && g_set.vrMode==MODE_STEREO && !g_set.safeMode);",
+        "    StereoSyncRender(((vr && stereo && g_set.vrMode==MODE_STEREO) || (VrFrameIsVr() && VrActiveMode()==MODE_RECON)) && !g_set.safeMode);"
       ]
     },
     {
@@ -428,7 +1297,12 @@
         "    int group=-1;",
         "    layout::Tag target{}; bool plate=false;",
         "    layout::Widget widget{};bool hasWidget=false;",
-        "    if(!g_pausedHint && InterlockedCompareExchange(&layout::ready,0,0)){",
+        "    if(n==\"ui021101\"){",
+        "        // Subtitle-only canvas. This stays near the viewer in live cutscenes too.",
+        "        group=layout::Dialogue;",
+        "        widget=layout::Widget{-.165f,-.80f,-.050f};",
+        "        hasWidget=true;",
+        "    }else if(!g_pausedHint && InterlockedCompareExchange(&layout::ready,0,0)){",
         "        if(n==\"ui020301\"){",
         "            group=layout::Map;",
         "            static volatile LONG shown=0;",
@@ -442,21 +1316,16 @@
         "        }",
         "        else if(n==\"ui010201\")group=layout::Skills;",
         "        else if(n==\"ui020401\")group=layout::Orders;",
-        "        else if(n==\"ui022901\" || n==\"ui021301\" || n==\"ui021101\"){",
-        "            bool prompt=n==\"ui021301\",subtitle=n==\"ui021101\";",
+        "        else if(n==\"ui022901\" || n==\"ui021301\"){",
+        "            bool prompt=n==\"ui021301\";",
         "            group=prompt?layout::Interact:layout::Dialogue;",
         "            hasWidget=true;",
-        "            // The native portrait and subtitle block sit low and left of",
-        "            // canvas centre. Keep their baseline above the interaction row.",
-        "            widget=subtitle?layout::Widget{-.165f,-.80f,-.050f}:",
-        "                layout::Widget{0,layout::pivotY(group),prompt?0.f:.095f};",
-        "            if(!subtitle){",
-        "                bool found=ReadWidget(tr,view,prompt,canvas,widget);",
-        "                static volatile LONG hits[4]{};",
-        "                auto hit=InterlockedIncrement(&hits[(prompt?2:0)+int(found)]);",
-        "                if(hit<=4 || (found && hit%300==0 && hit<=3000))",
-        "                    LOGI(\"Focus: %s measured=%d pivot %.4f %.4f\",n.c_str(),found,widget.u,widget.v);",
-        "            }",
+        "            widget=layout::Widget{0,layout::pivotY(group),prompt?0.f:.095f};",
+        "            bool found=ReadWidget(tr,view,prompt,canvas,widget);",
+        "            static volatile LONG hits[4]{};",
+        "            auto hit=InterlockedIncrement(&hits[(prompt?2:0)+int(found)]);",
+        "            if(hit<=4 || (found && hit%300==0 && hit<=3000))",
+        "                LOGI(\"Focus: %s measured=%d pivot %.4f %.4f\",n.c_str(),found,widget.u,widget.v);",
         "        }",
         "        else if(n==\"ui020601\" || n==\"ui022601\"){",
         "            group=n==\"ui022601\"?layout::Pawn:layout::Enemy;",
@@ -467,6 +1336,8 @@
         "    }",
         "    // The menu frame and its highlight can use different backing sizes.",
         "    // Keep the source dimensions for pixel conversion but share one aspect.",
+        "    if(group==-1 && !g_pausedHint && n==\"ui020501\")group=-3;",
+        "    if(group==-1 && !g_pausedHint && n.rfind(\"ui02\",0)==0)group=-2;",
         "    if (!VrLayoutFrame(canvas,&w,group,plate?&target:nullptr,hasWidget?&widget:nullptr)) { InterlockedIncrement(&c_hudScreen); return false; }"
       ]
     },
@@ -489,7 +1360,21 @@
       "remove": 1,
       "insert": [
         "    bool hud = (vr || g_lookCount || PickerActive()) && HudClassify(element, &e);",
+        "    if(!vr && !hud && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
+        "        HudElem sub{};",
+        "        if(HudClassify(element,&sub) && sub.name==\"ui021101\") e=sub;",
+        "    }",
         "    if(hud && g_set.flatPauseMenus && e.name==\"ui011601\") InterlockedExchange64(&lastPicker,GetTickCount64());   // out of VR only to put a changed colour back"
+      ]
+    },
+    {
+      "at": 867,
+      "remove": 0,
+      "insert": [
+        "    if(vr && hud && !menu && !g_set.safeMode && e.name==\"ui012203\" && VrDirectorActive() && tdb::Version()==83){",
+        "        LOG_ONCE(\"Cinema36: suppress ui012203 in live VR cutscenes only\");",
+        "        InterlockedDecrement(&g_guiInFlight);return nullptr;",
+        "    }"
       ]
     },
     {
@@ -516,6 +1401,44 @@
       ]
     },
     {
+      "at": 878,
+      "remove": 0,
+      "insert": [
+        "    // TDB83 app.ui021101: BG is separate from OriginalPnl and OriginalText.",
+        "    // Scope alpha to this draw only, including the flat cinematic path.",
+        "    void* bg=nullptr; Rgba original{},masked{};",
+        "    static void *get=nullptr,*set=nullptr;",
+        "    if(e.name==\"ui021101\" && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
+        "        auto ui=FindComponent(e.tr,\"app.ui021101\");",
+        "        if(ui && Reference(ui,104,\"via.gui.View\")==e.view){",
+        "            auto panel=Reference(ui,304,\"via.gui.Panel\");",
+        "            if(panel && panel!=Reference(ui,288,\"via.gui.Panel\")){",
+        "                if(!get)get=tdb::FindMethodOf(panel,\"get_ColorScale\");",
+        "                if(!set)set=tdb::FindMethodOf(panel,\"set_ColorScale\");",
+        "                if(get && set){",
+        "                    tdb::CallOut(get,&original,panel);",
+        "                    if(original.a>0 && original.a<=1.f){",
+        "                        masked=original;masked.a=0;",
+        "                        bg=panel;tdb::Call<void*>(set,bg,&masked);",
+        "                        LOG_ONCE(\"Comfort15: ui021101 BG masked\");",
+        "                    }",
+        "                }",
+        "            }",
+        "        }",
+        "    }"
+      ]
+    },
+    {
+      "at": 879,
+      "remove": 0,
+      "insert": [
+        "    if(bg){",
+        "        Rgba check{};tdb::CallOut(get,&check,bg);",
+        "        if(SameRgba(check,masked))tdb::Call<void*>(set,bg,&original);",
+        "    }"
+      ]
+    },
+    {
       "at": 880,
       "remove": 1,
       "insert": [
@@ -530,6 +1453,274 @@
       ]
     }
   ],
+  "re.h": [
+    {
+      "at": 4,
+      "remove": 0,
+      "insert": [
+        "#include \"Cinema.h\""
+      ]
+    },
+    {
+      "at": 5,
+      "remove": 0,
+      "insert": [
+        "cinema::Signals StorySignals();"
+      ]
+    },
+    {
+      "at": 59,
+      "remove": 0,
+      "insert": [
+        "int StereoOutputEye();"
+      ]
+    }
+  ],
+  "recon.cpp": [
+    {
+      "at": 0,
+      "remove": 0,
+      "insert": [
+        "#include \"ViewPolicy.h\""
+      ]
+    },
+    {
+      "at": 731,
+      "remove": 0,
+      "insert": [
+        "",
+        "void BeginView(uint32_t epoch,const EyeIn& in) {",
+        "    static optics::Stream stream;",
+        "    if (!stream.changed(epoch,in)) return;",
+        "    for(auto& eye:g_eye) eye.havePrev=false;",
+        "    LOGI(\"Optics: fresh pair after cut or input change epoch %u seq %llu at %ux%u depth %ux%u\",",
+        "         epoch,(unsigned long long)in.seq,in.picW,in.picH,in.depW,in.depH);",
+        "}",
+        "bool CaptureView(ID3D12GraphicsCommandList* list,uint64_t seq,Recorder record) {",
+        "    if(!list || !record || g_seq!=seq || !g_ok || !g_eye[0].img.r || !g_eye[1].img.r)return false;",
+        "    auto a=g_eye[0].img.st,b=g_eye[1].img.st;",
+        "    for(auto& eye:g_eye)Use(list,eye.img,D3D12_RESOURCE_STATE_COPY_SOURCE);",
+        "    const bool ok=record(list,g_eye[0].img.r,g_eye[1].img.r);",
+        "    Use(list,g_eye[0].img,a);Use(list,g_eye[1].img,b);",
+        "    return ok;",
+        "}"
+      ]
+    }
+  ],
+  "recon_shader.h": [
+    {
+      "at": 115,
+      "remove": 1,
+      "insert": [
+        "    int dirEdge = R0.w < 0 ? 1 : -1; \\",
+        "    float sideZ = sZ[gt.y+1][gt.x+2+dirEdge]; \\",
+        "    float backZ = sZ[gt.y+1][gt.x+2-dirEdge]; \\",
+        "    bool fringe = pa.z < pa.x && (FLAGS2 & 8) != 0 && sideZ < 0.90*z && abs(z-backZ) < 0.08*z && \\",
+        "        abs(R0.w) * pb.x * (z-sideZ) > 3.0 * (UVR.y-UVR.x) * z * sideZ; \\",
+        "    if (!fringe && dist >= 0.02) { \\"
+      ]
+    },
+    {
+      "at": 255,
+      "remove": 1,
+      "insert": [
+        "        if (kq != NONE) {",
+        "            int start = s > 4 ? max(5,s-stride+1) : s;",
+        "            [loop] for(int j=start;j<s;++j) {",
+        "                uint candidate=Key.Load(int3(p+int2(dir*j,0),0));",
+        "                if(candidate!=NONE){ k=candidate;return j; }",
+        "            }",
+        "            k = kq; return s;",
+        "        }"
+      ]
+    },
+    {
+      "at": 380,
+      "remove": 1,
+      "insert": [
+        "    bool cand = nG > 0 && (tid < 35 || (tid == 127 && (FLAGS & 512) != 0));"
+      ]
+    },
+    {
+      "at": 701,
+      "remove": 1,
+      "insert": [
+        "            if (kq == NONE || asfloat(kq) < zthr) continue;"
+      ]
+    },
+    {
+      "at": 860,
+      "remove": 0,
+      "insert": [
+        "                            // Do not use the opposite surface to widen the temporal clamp.",
+        "                            if (abs(zl-z) > 0.04*z) c1 = col;",
+        "                            if (abs(zr-z) > 0.04*z) c2 = col;"
+      ]
+    },
+    {
+      "at": 898,
+      "remove": 1,
+      "insert": [
+        "                    if (!done && !pmOn && fgDist>0 && zf<0.82*zb && bgDist<=54) {",
+        "                        float3 sum=0; float count=0; float3 nearSample=0,midSample=0;",
+        "                        [unroll] for(int step=1;step<=5;step+=2){",
+        "                            int2 src=p+int2(bgDir*(bgDist+step),0);",
+        "                            if(!InEye(src))continue;",
+        "                            uint k=Key.Load(int3(src,0));",
+        "                            if(k==NONE || abs(asfloat(k)-zb)>0.09*zb)continue;",
+        "                            float3 c=PicBil(src,k);",
+        "                            if(count==0)nearSample=c; if(count==1)midSample=c;sum+=c;count+=1;lo=min(lo,c);hi=max(hi,c);",
+        "                        }",
+        "                        if(count>0){",
+        "",
+        "                            // Reject colour leaking through the upscaled silhouette only in",
+        "                            // missing pixels. Keep the original taps for plausible texture.",
+        "                            if(count==3){",
+        "                                float3 farSample=sum-nearSample-midSample;",
+        "                                float3 ref=(midSample+farSample)*.5;",
+        "                                float3 span=abs(midSample-farSample);",
+        "                                float3 miss=abs(nearSample-ref)-span;",
+        "                                float err=max(miss.x,max(miss.y,miss.z));",
+        "                                float trust=saturate((err-0.012)*38.0)*.95*saturate(1.0-90*max(span.x,max(span.y,span.z)));",
+        "                                float3 replacement=lerp(nearSample,ref,trust);",
+        "                                sum+=replacement-nearSample;",
+        "                                nearSample=replacement;",
+        "                                lo=min(min(midSample,farSample),replacement);",
+        "                                hi=max(max(midSample,farSample),replacement);",
+        "                            }",
+        "                            fill=lerp(sum/count,nearSample,0.32);",
+        "                            // Blend the continuation along a short vertical footprint growing",
+        "                            // with distance into the hole. Never filter real surface samples.",
+        "                            float3 support=0; float n=0;",
+        "                            int radius=clamp((bgDist+2)/4,1,5);",
+        "                            [unroll] for(int j=-1;j<=1;j+=2){",
+        "                                int2 q=p+int2(bgDir*(bgDist+2),j*radius);",
+        "                                if(!InEye(q))continue;",
+        "                                uint k=Key.Load(int3(q,0));",
+        "                                if(k==NONE || abs(asfloat(k)-zb)>0.09*zb)continue;",
+        "                                support+=PicBil(q,k);n+=1;",
+        "                            }",
+        "                            if(n>0)fill=lerp(fill,support/n,0.22*saturate((float)bgDist/9.0));",
+        "                            done=true;",
+        "                        }",
+        "                    }",
+        "                    if(!done){",
+        "                    if (pmOn && PmVote(p, zb, fill, lo, hi)) { hStrength = 0.7; done = true; InterlockedAdd(gCnt[3], 1); }"
+      ]
+    },
+    {
+      "at": 900,
+      "remove": 0,
+      "insert": [
+        "                    }"
+      ]
+    },
+    {
+      "at": 907,
+      "remove": 2,
+      "insert": [
+        "                                    // Bilinear history and sharpening can straddle a moving silhouette.",
+        "                                    // Only reuse a point on the same surface within the current background envelope.",
+        "                                    int2 hp = clamp(int2(pu * pb.xy), int2(0,0), int2(pb.xy)-1);",
+        "                                    float4 prev = HistP.Load(int3(hp,0));",
+        "                                    float3 hc = clamp(prev.rgb, lo - 0.015, hi + 0.015);",
+        "                                    float3 residual = abs(hc - prev.rgb);",
+        "                                    float trust = saturate(1.0 - 12.0 * max(residual.r, max(residual.g, residual.b)));",
+        "                                    if (abs(abs(prev.a) - dPrev) <= 0.04 * dPrev)",
+        "                                        fill = lerp(fill, hc, hStrength * trust);"
+      ]
+    },
+    {
+      "at": 921,
+      "remove": 1,
+      "insert": [
+        "                            if (kq == NONE || asfloat(kq) < zthr) continue;"
+      ]
+    },
+    {
+      "at": 1007,
+      "remove": 1,
+      "insert": [
+        "            float3 delta = abs(t.rgb - c.rgb);",
+        "            // Preserve subpixel AA, but never paint a contrasting inferred strip over a measured silhouette.",
+        "            if (t.a > 1.5 || (!isGap && t.a > 0.5 && max(delta.r,max(delta.g,delta.b)) > 0.04)) continue;",
+        "            if (zr > 0 && zq > 0 && abs(zq - zr) > 0.03 * zr) continue;",
+        "            if (isGap && zr <= 0 && t.a < 0.5) continue;   // outside, or a nearer surface"
+      ]
+    },
+    {
+      "at": 1017,
+      "remove": 1,
+      "insert": [
+        "            float3 delta = abs(t.rgb - c.rgb);",
+        "            // Preserve subpixel AA, but never paint a contrasting inferred strip over a measured silhouette.",
+        "            if (t.a > 1.5 || (!isGap && t.a > 0.5 && max(delta.r,max(delta.g,delta.b)) > 0.04)) continue;",
+        "            if (zr > 0 && zq > 0 && abs(zq - zr) > 0.03 * zr) continue;",
+        "            if (isGap && zr <= 0 && t.a < 0.5) continue;"
+      ]
+    }
+  ],
+  "settings.cpp": [
+    {
+      "at": 57,
+      "remove": 1,
+      "insert": [
+        "      \"(F8 switches between reconstruct and stereo. Stereo uses per-eye history automatically.)\","
+      ]
+    },
+    {
+      "at": 281,
+      "remove": 1,
+      "insert": [
+        "    B(\"eye_history\", \"Graphics\", \"Stereo rendering\", \"Per-eye history (AER / synced)\","
+      ]
+    },
+    {
+      "at": 286,
+      "remove": 1,
+      "insert": [
+        "      \"until it is confirmed in game. Stereo forces this on.\", &s.eyeHistory, M(MODE_AER) | M(MODE_SYNCED));"
+      ]
+    },
+    {
+      "at": 290,
+      "remove": 0,
+      "insert": [
+        "    B(\"director_vr\", \"Screen\", \"Flat screen\", \"VR in real-time cutscenes\",",
+        "      \"Use the scripted camera with head rotation. Videos and paused cutscenes stay on the screen. Off puts recognized cutscenes on the screen.\", &s.directorVR);"
+      ]
+    },
+    {
+      "at": 359,
+      "remove": 1,
+      "insert": [
+        "    H(\"hotkey_vr_mode\", \"Stereo\", \"Reconstruct / stereo\", &s.hkCycleMode);"
+      ]
+    }
+  ],
+  "settings.h": [
+    {
+      "at": 12,
+      "remove": 0,
+      "insert": [
+        "    bool directorVR = true;"
+      ]
+    }
+  ],
+  "setup.cpp": [
+    {
+      "at": 315,
+      "remove": 15,
+      "insert": []
+    },
+    {
+      "at": 352,
+      "remove": 1,
+      "insert": [
+        "    // Report thread must not enter via.Application. Use the existing monotonic timers."
+      ]
+    }
+  ],
   "vr.cpp": [
     {
       "at": 0,
@@ -539,10 +1730,27 @@
       ]
     },
     {
+      "at": 16,
+      "remove": 0,
+      "insert": [
+        "namespace re { void StereoLens37(bool vr); }"
+      ]
+    },
+    {
+      "at": 17,
+      "remove": 0,
+      "insert": [
+        "#include \"StereoStreamline.h\"",
+        "#include \"DepthIdentity.h\"",
+        "depthid::Stamp VrDepthStamp(uint32_t generation);"
+      ]
+    },
+    {
       "at": 23,
       "remove": 0,
       "insert": [
         "#include \"Hold.h\"",
+        "#include \"HudOcclusion.h\"",
         "void InstallMenuHighlight(); void MenuReport(); void MenuTarget(unsigned,unsigned,bool);",
         "extern volatile LONG picoStartupWaiting;",
         "namespace re { bool PlayerOrigin(Vec3* p); int GroundContact(); bool ChoiceCameraActive(); bool PickerActive(); }",
@@ -552,12 +1760,114 @@
       ]
     },
     {
+      "at": 35,
+      "remove": 1,
+      "insert": [
+        "    uint64_t seq; uint32_t viewEpoch; bool vr; int kind, eye; void* cam;"
+      ]
+    },
+    {
+      "at": 38,
+      "remove": 1,
+      "insert": [
+        "    bool director=false; bool baseValid; Mat4 base;        // base camera world for this pass (pair)"
+      ]
+    },
+    {
+      "at": 40,
+      "remove": 0,
+      "insert": [
+        "    bool uiPlayerValid=false; Vec3 uiPlayer{};"
+      ]
+    },
+    {
+      "at": 75,
+      "remove": 0,
+      "insert": [
+        "bool UseStereoUnion() { return g_activeMode==MODE_STEREO && g_set.vrMode==MODE_STEREO && !g_set.safeMode; }"
+      ]
+    },
+    {
+      "at": 122,
+      "remove": 2,
+      "insert": [
+        "    if (g_set.matchedFrustum || UseStereoUnion()) {",
+        "        xr::Pose poses[2]; xr::Fov latest[2]; const xr::Fov* f = UseStereoUnion() && xr::LatestPoses(poses, latest, nullptr) ? latest : g_fs.fov;"
+      ]
+    },
+    {
+      "at": 131,
+      "remove": 1,
+      "insert": [
+        "            if(fabsf(gx-lastGx)<.002f)gx=lastGx; if(fabsf(gy-lastGy)<.002f)gy=lastGy; lastGx = gx; lastGy = gy;"
+      ]
+    },
+    {
+      "at": 249,
+      "remove": 0,
+      "insert": [
+        "    Vec3 localEye=cinema::relativeEye({e.px,e.py,e.pz},{(p[0].px+p[1].px)*.5f,(p[0].py+p[1].py)*.5f,(p[0].pz+p[1].pz)*.5f},FSX().director);",
+        "    e.px=localEye.x;e.py=localEye.y;e.pz=localEye.z;"
+      ]
+    },
+    {
+      "at": 265,
+      "remove": 1,
+      "insert": [
+        "bool SharedView() { return g_set.sharedView && FSX().kind == FRAME_EYE && g_activeMode!=MODE_STEREO; }"
+      ]
+    },
+    {
+      "at": 269,
+      "remove": 1,
+      "insert": [
+        "    if (eye != 2 && (g_set.matchedFrustum || UseStereoUnion())) {   // both eyes the same box (their union): identical shadow cascades and culling"
+      ]
+    },
+    {
       "at": 351,
       "remove": 1,
       "insert": [
-        "            g_fs.base = ComputeBase(RigidInverse(V));",
-        "            if (!g_fpActive && !g_set.firstPerson) observer.apply(g_fs.base);",
+        "            const Mat4 nativeWorld=RigidInverse(V);",
+        "            g_fs.base = g_fs.director ? nativeWorld : ComputeBase(nativeWorld);",
+        "            if (!g_fs.director && !g_fpActive && !g_set.firstPerson && !(g_activeMode==MODE_STEREO && g_fs.eye==1)) observer.apply(g_fs.base);",
+        "            if(!(g_activeMode==MODE_STEREO && g_fs.eye==1) && observer.active && observer.rigValid && observer.hasRoot && !g_fpActive && !g_set.firstPerson){",
+        "                const Mat4 center=Mul(g_fs.base,EyeInBase(2));",
+        "                InterlockedExchange(&walkview::angle,walkview::delta(Col(nativeWorld,2),Col(center,2),observer.rigBack));",
+        "                LOG_ONCE(\"Comfort16: camera relative locomotion active\");",
+        "            }else InterlockedExchange(&walkview::angle,0);",
         "            g_fs.baseValid = true;"
+      ]
+    },
+    {
+      "at": 595,
+      "remove": 1,
+      "insert": [
+        "    if (g_fs.director || !on || !g_aimHooksOk || !g_set.xrOutput || !xr::Ready() || re::GamePaused() || g_flatForced || !g_fs.baseValid) return;"
+      ]
+    },
+    {
+      "at": 667,
+      "remove": 2,
+      "insert": [
+        "    if(!g_inSecondPass){",
+        "        if(g_set.vrMode==MODE_STEREO && (!stereo::Prepare() || stereo::Faulted())){",
+        "            g_set.vrMode=MODE_RECON; // retain safe default; do not persist failed experiment",
+        "        }",
+        "        stereo::ReleaseInactive();",
+        "    }",
+        "    int mode = g_inSecondPass ? MODE_STEREO : g_set.vrMode;",
+        "    if (mode == MODE_STEREO && !g_secondPassOk) {",
+        "        LOG_ONCE(\"Twin14: second pass unavailable, flat fallback\");",
+        "        mode = MODE_SCREEN;",
+        "    }"
+      ]
+    },
+    {
+      "at": 688,
+      "remove": 1,
+      "insert": [
+        "        int fam = mode==MODE_STEREO ? 3 : (mode == MODE_SYNCED || mode == MODE_AER) ? 0 : (mode == MODE_RECON || mode == MODE_HEAD) ? 1 : 2;"
       ]
     },
     {
@@ -569,6 +1879,13 @@
       ]
     },
     {
+      "at": 718,
+      "remove": 0,
+      "insert": [
+        "    if (!g_inSecondPass) re::StereoLens37(g_fs.vr && !g_set.safeMode);"
+      ]
+    },
+    {
       "at": 721,
       "remove": 2,
       "insert": [
@@ -576,7 +1893,30 @@
         "    static bool lastPicker=false;",
         "    const bool picker=re::PickerActive();",
         "    if(lastPicker!=picker){LOGI(\"Optics: load picker canvas %d\",int(picker));lastPicker=picker;}",
-        "    bool pausedNow = re::GamePaused() || picker;",
+        "    static cinema::Sequence story; bool storyCut=false;",
+        "    static cinema::Kind kind=cinema::Normal;",
+        "    const bool anyPause=re::GamePaused();",
+        "    if(!g_inSecondPass){",
+        "        auto flags=g_set.safeMode?cinema::Signals{}:re::StorySignals();",
+        "        auto next=cinema::classify(flags,g_set.directorVR,picker,anyPause);",
+        "        if(!cam && next==cinema::Director)next=cinema::Fallback;",
+        "        static int oldFlags=-1;",
+        "        int bits=flags.known+2*flags.cut+4*flags.movie+8*flags.cutMenu+16*flags.menu+32*flags.talk+64*anyPause;",
+        "        if(bits!=oldFlags || kind!=next){",
+        "            LOGI(\"Cinema17: %s ready=%d cut=%d movie=%d pauseUI=%d menu=%d talk=%d pause=%d\",cinema::label(next),int(flags.known),int(flags.cut),int(flags.movie),int(flags.cutMenu),int(flags.menu),int(flags.talk),int(anyPause));",
+        "            oldFlags=bits;",
+        "        }",
+        "        kind=next;",
+        "        Vec3 pos{},axis{};Quat rot{};",
+        "        auto tr=kind==cinema::Director?re::CameraTransform(cam):nullptr;",
+        "        bool tracked=tr && re::GetTransformPosition(tr,&pos) && re::GetTransformRotation(tr,&rot);",
+        "        if(tracked)axis=Col(FromPose(rot,{}),2);",
+        "        if(story.update(kind,cam,tracked,pos,axis)){",
+        "            storyCut=true;",
+        "        }",
+        "    }",
+        "    bool director=kind==cinema::Director;",
+        "    bool pausedNow=!director && (anyPause || picker || cinema::forceScreen(kind));",
         "    static bool choice=false;",
         "    if(!g_inSecondPass){",
         "        bool next=!pausedNow && re::ChoiceCameraActive();",
@@ -603,7 +1943,8 @@
       "at": 730,
       "remove": 2,
       "insert": [
-        "    bool paused = menuFlow.flat;",
+        "    bool paused = !director && (menuFlow.flat || kind==cinema::Video || kind==cinema::Fallback);",
+        "    if(director){menuFlow.flat=false;menuFlow.ticks=0;}",
         "",
         "    bool vr = g_set.xrOutput && xr::Ready() && !InterlockedCompareExchange(&picoStartupWaiting,0,0) && cam && !paused && !g_flatForced && mode != MODE_SCREEN;"
       ]
@@ -624,35 +1965,80 @@
         "    // Read on the engine thread only, outside the view hook and frame lock.",
         "    Vec3 origin{};",
         "    const LONG stick=InterlockedCompareExchange(&holoInput,0,0);",
-        "    const bool protectAction=stick>=0 && ((stick&4) || observer.guarded || observer.airborne);",
-        "    const bool thirdPerson=!g_inSecondPass && vr && !pausedNow && !choice && !g_set.firstPerson &&",
+        "    const bool protectAction=stick>=0 && ((stick&12) || observer.guarded || observer.airborne);",
+        "    const bool thirdPerson=!director && !g_inSecondPass && vr && !pausedNow && !choice && !g_set.firstPerson &&",
         "                           !g_fpActive && (protectAction || !re::AimCameraActive());",
         "    const bool hasOrigin=thirdPerson && g_set.decoupledPitch && re::PlayerOrigin(&origin);",
         "    const int contact=hasOrigin && !g_inSecondPass?re::GroundContact():-1;",
-        "    if(!g_inSecondPass)InterlockedExchange(&layout::ready,hasOrigin?1:0);"
+        "    if(!g_inSecondPass){",
+        "        if(!hasOrigin)InterlockedExchange(&walkview::angle,0);",
+        "        InterlockedExchange(&layout::ready,hasOrigin?1:0);",
+        "    }"
       ]
     },
     {
-      "at": 755,
+      "at": 737,
       "remove": 0,
       "insert": [
+        "    if(storyCut){++g_modeEpoch;g_stabValid=false;g_settleValid=false;}g_fs.director=director && vr;",
+        "    static uint64_t leftTick=0;",
+        "    if(!g_inSecondPass && mode==MODE_STEREO){",
+        "        leftTick=vr ? f : 0;",
+        "        if(prev.vr!=vr || prev.cam!=cam)++g_modeEpoch;",
         "    }",
+        "    if(g_inSecondPass && (!prev.vr || !prev.baseValid || prev.cam!=cam || !vr || prev.seq!=leftTick))",
+        "        leftTick=0; // do not publish a pair straddling a camera or menu transition"
+      ]
+    },
+    {
+      "at": 756,
+      "remove": 0,
+      "insert": [
         "    if (!g_inSecondPass && (!vr || !g_fs.baseValid)) {",
         "        const bool ok=thirdPerson && prev.vr && (cam==prev.cam || (hasOrigin && observer.rigValid) || protectAction) && (stick>=0 || observer.rigValid);",
         "        // Ignore temporary controller focus loss without interpreting -1 as pressed buttons.",
         "        const int controls=stick>=0?stick:((observer.held?1:0)|(observer.turnHeld?2:0));",
-        "        LOG_ONCE(\"Holoport: Joint v8 + Optics 12 fixed rig, protected actions, shared menu canvas\");",
+        "        LOG_ONCE(\"Holoport: Joint v8 + Optics 12 fixed rig, Twin14: same tick, protected actions, shared menu canvas\");",
         "        if(observer.begin(ok,controls,Now(),hasOrigin,origin,contact) && vr) {",
         "            ++g_modeEpoch;",
         "            InterlockedExchange(&holoCutEpoch,(LONG)g_modeEpoch);",
         "            LOGI(\"Holoport: reposition epoch %u (%s) step %.2f contact %d tilt %.1f back %.2f\",g_modeEpoch,ok?(observer.turnCut?\"right\":observer.stepCut?\"interval\":observer.zoomCut?\"adjust\":\"left\"):\"reset\",observer.camera.size,contact,observer.tilt,observer.camera.z);",
-        "        }"
+        "        }",
+        "    }",
+        "    g_fs.viewEpoch=g_modeEpoch;",
+        "    if(!g_inSecondPass){",
+        "        g_fs.uiPlayerValid=hasOrigin;",
+        "        g_fs.uiPlayer=origin;",
+        "    }"
+      ]
+    },
+    {
+      "at": 761,
+      "remove": 1,
+      "insert": [
+        "        re::CameraRenderSetup(cam, (mode==MODE_STEREO || g_set.eyeHistory) ? stereoEye : -1);   // engine per-eye mode (optional, off by default)"
+      ]
+    },
+    {
+      "at": 765,
+      "remove": 2,
+      "insert": [
+        "            if(director)g_fpActive=false; else UpdateFirstPerson(cam);",
+        "            if (!director && g_set.nearClip > 0.f) { float n = re::CameraNear(cam); if (n > g_set.nearClip) re::SetCameraNear(cam, g_set.nearClip); }"
+      ]
+    },
+    {
+      "at": 779,
+      "remove": 0,
+      "insert": [
+        "    stereo::BeginPass();"
       ]
     },
     {
       "at": 786,
       "remove": 0,
       "insert": [
+        "    rec.tick = mode==MODE_STEREO && rec.kind==FRAME_EYE ? leftTick : 0;",
         "    if(g_inSecondPass && rec.kind==FRAME_EYE && rec.eye==1)InterlockedIncrement(&c_second);"
       ]
     },
@@ -672,6 +2058,44 @@
       ]
     },
     {
+      "at": 901,
+      "remove": 0,
+      "insert": [
+        "bool Stereo26Tangents(twin::Pass p,float* t){",
+        "    if(!p.valid())return false;",
+        "    AcquireSRWLockShared(&g_fsLock);",
+        "    bool ok=g_fs.vr && g_fs.kind==FRAME_EYE && g_fs.seq==p.seq && g_fs.eye==p.eye && g_fs.viewEpoch==p.epoch;",
+        "    if(ok)memcpy(t,g_fs.tan[p.eye],16);",
+        "    ReleaseSRWLockShared(&g_fsLock);",
+        "    return ok && t[1]-t[0]>.1f && t[2]-t[3]>.1f;",
+        "}",
+        "twin::Pass VrTwinPass(){",
+        "    AcquireSRWLockShared(&g_fsLock);",
+        "    twin::Pass p{};",
+        "    if(g_fs.vr && g_fs.kind==FRAME_EYE && g_activeMode==MODE_STEREO)",
+        "        p={g_fs.seq,g_fs.viewEpoch,g_fs.eye};",
+        "    ReleaseSRWLockShared(&g_fsLock);",
+        "    return p;",
+        "}",
+        "depthid::Stamp VrDepthStamp(uint32_t generation) {",
+        "    AcquireSRWLockShared(&g_fsLock);",
+        "    depthid::Stamp stamp{};",
+        "    if(g_fs.vr && ((g_fs.kind==FRAME_MONO && g_activeMode==MODE_RECON) ||",
+        "        (g_fs.kind==FRAME_EYE && g_activeMode==MODE_STEREO && !g_set.safeMode)))",
+        "        stamp={g_fs.seq,g_fs.viewEpoch,generation};",
+        "    ReleaseSRWLockShared(&g_fsLock);",
+        "    return stamp;",
+        "}"
+      ]
+    },
+    {
+      "at": 902,
+      "remove": 0,
+      "insert": [
+        "bool VrDirectorActive(){return g_fs.vr && g_fs.director;}"
+      ]
+    },
+    {
       "at": 973,
       "remove": 1,
       "insert": [
@@ -682,13 +2106,20 @@
       "at": 988,
       "remove": 1,
       "insert": [
-        "    float hT, wT; VrUiFit(group<0 ? 1920.f/1080.f : cw/ch, &hT, &wT);"
+        "    float hT, wT; VrUiFit(group<0 ? 1920.f/1080.f : cw/ch, &hT, &wT);",
+        "    const bool bossPanel=group==-3;",
+        "    const bool visor=group==-2 || bossPanel;",
+        "    if(visor){D=hudDepth::DialogueLimit*D/Dp;Dp=hudDepth::DialogueLimit;}"
       ]
     },
     {
       "at": 992,
       "remove": 0,
       "insert": [
+        "    if(bossPanel){",
+        "        want[0].y+=.265f*vt*Dp;",
+        "        LOG_ONCE(\"HUD36: ui020501 upper visor at %.2f m\",Dp);",
+        "    }",
         "    if(layout::plate(group) && !target)return false;",
         "    const bool window=group>0 && group<layout::Count && !layout::plate(group);"
       ]
@@ -697,7 +2128,7 @@
       "at": 997,
       "remove": 1,
       "insert": [
-        "    bool roomFixed = window || !g_set.hudFollowHead || lazy;"
+        "    bool roomFixed = !visor && (window || !g_set.hudFollowHead || lazy);"
       ]
     },
     {
@@ -721,6 +2152,11 @@
       "insert": [
         "        if(window){",
         "            auto a=layout::read().values.row[group];",
+        "            if(group==layout::Other || group==layout::Interact)a.z=std::min(a.z,hudDepth::DialogueLimit);",
+        "            if(group==layout::Dialogue){",
+        "                a.z=std::min(a.z,hudDepth::DialogueLimit);",
+        "                LOG_ONCE(\"HUD depth: dialogue at %.2f m\",a.z);",
+        "            }",
         "            layout::Widget pivot=widget?*widget:layout::Widget{layout::pivotX(group),layout::pivotY(group),0};",
         "            a.y=std::clamp(a.y+pivot.row,-1.56f,1.56f);",
         "            auto arc=layout::surface(room,a);",
@@ -772,6 +2208,19 @@
         "        // and moved the label when changing scale. Keep its pivot in place.",
         "        float halfW=a.size*std::clamp(distance,2.f,9.f)/fabsf(G.m[0]);",
         "        float halfH=halfW*ch/cw;",
+        "        if(g_fs.uiPlayerValid && g_fs.baseValid){",
+        "            const Mat4 centerView=RigidInverse(Mul(g_fs.base,EyeInBase(2)));",
+        "            auto inView=[&](Vec3 p){",
+        "                float v[4];Transform4(centerView,p,v);return Vec3{v[0],v[1],v[2]};",
+        "            };",
+        "            Vec3 label=inView(anchor);",
+        "            label.x+=a.x;",
+        "            if(hudDepth::BehindAvatar(inView(g_fs.uiPlayer),inView(g_fs.uiPlayer+Vec3{0,1.92f,0}),",
+        "                                      label,halfW*.20f,halfH*.105f,sz)){",
+        "                LOG_ONCE(\"HUD occlusion: distant actor label overlaps the local avatar\");",
+        "                return false;",
+        "            }",
+        "        }",
         "        Vec3 right{halfW,0,0},top{0,halfH,0};",
         "        Vec3 c{center[0]+a.x,center[1],center[2]};",
         "        static volatile LONG counted=0;",
@@ -807,6 +2256,23 @@
       ]
     }
   ],
+  "vr.h": [
+    {
+      "at": 8,
+      "remove": 0,
+      "insert": [
+        "#include \"Twin.h\"",
+        "twin::Pass VrTwinPass();"
+      ]
+    },
+    {
+      "at": 9,
+      "remove": 0,
+      "insert": [
+        "    uint64_t tick; // left render sequence, shared only across this tick's two passes"
+      ]
+    }
+  ],
   "xr.cpp": [
     {
       "at": 0,
@@ -816,20 +2282,161 @@
       ]
     },
     {
+      "at": 26,
+      "remove": 0,
+      "insert": [
+        "#include \"PicoRightPad.h\""
+      ]
+    },
+    {
       "at": 34,
       "remove": 0,
       "insert": [
         "#include \"Hold.h\"",
+        "#include \"HudOcclusion.h\"",
         "#include \"PicoStart.h\"",
         "#include \"Cadence.h\"",
+        "#include \"CaptureSequence.h\"",
+        "#include \"HudOcclusion.h\"",
         "volatile LONG picoStartupWaiting=0;",
         "static PicoStart picoStartup;",
         "static bool pico1146=false;",
         "namespace eyegrab {",
+        "    bool Ready();",
         "    bool Record(ID3D12GraphicsCommandList*,ID3D12Resource*,ID3D12Resource*);",
+        "    bool RecordSubmitted(ID3D12GraphicsCommandList*,ID3D12Resource*,ID3D12Resource*);",
         "    void Submitted(ID3D12Fence*,UINT64);",
         "}",
         "extern volatile LONG holoCutEpoch;"
+      ]
+    },
+    {
+      "at": 63,
+      "remove": 0,
+      "insert": [
+        "// Local OpenXR action set, scoped to DD2VR's active XR session.",
+        "struct RightActions {",
+        "    PFN_xrStringToPath path=nullptr;",
+        "    PFN_xrCreateActionSet createSet=nullptr;",
+        "    PFN_xrDestroyActionSet destroySet=nullptr;",
+        "    PFN_xrCreateAction createAction=nullptr;",
+        "    PFN_xrSuggestInteractionProfileBindings suggest=nullptr;",
+        "    PFN_xrAttachSessionActionSets attach=nullptr;",
+        "    PFN_xrSyncActions sync=nullptr;",
+        "    PFN_xrGetActionStateFloat getFloat=nullptr;",
+        "    PFN_xrGetActionStateBoolean getBool=nullptr;",
+        "    PFN_xrGetCurrentInteractionProfile profile=nullptr;",
+        "    PFN_xrPathToString pathString=nullptr;",
+        "    XrActionSet set=XR_NULL_HANDLE;",
+        "    XrAction actions[7]{};",
+        "    XrPath hand=XR_NULL_PATH,lastProfile=XR_NULL_PATH;",
+        "    bool attached=false,live=false;",
+        "    bool load(XrInstance instance){",
+        "        #define PAD_LOAD(field,fn) p_GetIPA(instance,#fn,reinterpret_cast<PFN_xrVoidFunction*>(&field))",
+        "        PAD_LOAD(path,xrStringToPath);PAD_LOAD(createSet,xrCreateActionSet);PAD_LOAD(destroySet,xrDestroyActionSet);",
+        "        PAD_LOAD(createAction,xrCreateAction);PAD_LOAD(suggest,xrSuggestInteractionProfileBindings);",
+        "        PAD_LOAD(attach,xrAttachSessionActionSets);PAD_LOAD(sync,xrSyncActions);PAD_LOAD(getFloat,xrGetActionStateFloat);",
+        "        PAD_LOAD(getBool,xrGetActionStateBoolean);PAD_LOAD(profile,xrGetCurrentInteractionProfile);PAD_LOAD(pathString,xrPathToString);",
+        "        #undef PAD_LOAD",
+        "        return path&&createSet&&destroySet&&createAction&&suggest&&attach&&sync&&getFloat&&getBool;",
+        "    }",
+        "    bool suggestProfile(XrInstance instance,const char* name){",
+        "        const char* paths[]={\"/input/thumbstick/x\",\"/input/thumbstick/y\",\"/input/trigger/value\",\"/input/squeeze/value\",\"/input/a/click\",\"/input/b/click\",\"/input/thumbstick/click\"};",
+        "        XrActionSuggestedBinding binds[7]{};",
+        "        XrPath profilePath=XR_NULL_PATH;",
+        "        if(XR_FAILED(path(instance,name,&profilePath)))return false;",
+        "        for(int i=0;i<7;i++){",
+        "            std::string p=std::string(\"/user/hand/right\")+paths[i];XrPath binding=XR_NULL_PATH;",
+        "            if(XR_FAILED(path(instance,p.c_str(),&binding)))return false;",
+        "            binds[i]={actions[i],binding};",
+        "        }",
+        "        XrInteractionProfileSuggestedBinding b{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};",
+        "        b.interactionProfile=profilePath;b.countSuggestedBindings=7;b.suggestedBindings=binds;",
+        "        XrResult result=suggest(instance,&b);",
+        "        if(XR_SUCCEEDED(result))LOGI(\"RightPad31: suggested %s\",name);",
+        "        return XR_SUCCEEDED(result);",
+        "    }",
+        "    void init(XrInstance instance,XrSession session,bool picoProfile){",
+        "        if(!load(instance)||XR_FAILED(path(instance,\"/user/hand/right\",&hand)))return;",
+        "        XrActionSetCreateInfo ci{XR_TYPE_ACTION_SET_CREATE_INFO};",
+        "        strcpy(ci.actionSetName,\"dd2_right\");strcpy(ci.localizedActionSetName,\"DD2 right controller\");",
+        "        if(XR_FAILED(createSet(instance,&ci,&set)))return;",
+        "        const char* names[]={\"stick_x\",\"stick_y\",\"trigger\",\"grip\",\"confirm\",\"back\",\"stick_click\"};",
+        "        for(int i=0;i<7;i++){",
+        "            XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};",
+        "            strcpy(ac.actionName,names[i]);strcpy(ac.localizedActionName,names[i]);",
+        "            ac.actionType=i<4?XR_ACTION_TYPE_FLOAT_INPUT:XR_ACTION_TYPE_BOOLEAN_INPUT;",
+        "            ac.countSubactionPaths=1;ac.subactionPaths=&hand;",
+        "            if(XR_FAILED(createAction(set,&ac,&actions[i]))){LOGW(\"RightPad31: action creation failed\");return;}",
+        "        }",
+        "        bool bound=false;",
+        "        if(picoProfile){",
+        "            bound|=suggestProfile(instance,\"/interaction_profiles/bytedance/pico4_controller\");",
+        "            bound|=suggestProfile(instance,\"/interaction_profiles/bytedance/pico_neo3_controller\");",
+        "        }",
+        "        bound|=suggestProfile(instance,\"/interaction_profiles/oculus/touch_controller\");",
+        "        if(!bound){LOGW(\"RightPad31: no right controller binding accepted\");return;}",
+        "        XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};ai.countActionSets=1;ai.actionSets=&set;",
+        "        attached=XR_SUCCEEDED(attach(session,&ai));",
+        "        LOGI(\"RightPad31: action set %s\",attached?\"attached\":\"unavailable\");",
+        "    }",
+        "    void clear(){if(live){picopad::Publish({});live=false;LOGI(\"RightPad31: controller released\");}}",
+        "    void poll(XrInstance instance,XrSession session,bool focused){",
+        "        if(!attached||!focused){clear();return;}",
+        "        XrActiveActionSet active{set,hand};",
+        "        XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};si.countActiveActionSets=1;si.activeActionSets=&active;",
+        "        if(sync(session,&si)!=XR_SUCCESS){clear();return;}",
+        "        picopad::Sample state{};",
+        "        float* floats[]={&state.x,&state.y,&state.trigger,&state.grip};",
+        "        bool* buttons[]={&state.a,&state.b,&state.click};",
+        "        bool all=false;",
+        "        for(int i=0;i<7;i++){",
+        "            XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};gi.action=actions[i];gi.subactionPath=hand;",
+        "            if(i<4){",
+        "                XrActionStateFloat v{XR_TYPE_ACTION_STATE_FLOAT};",
+        "                if(getFloat(session,&gi,&v)==XR_SUCCESS&&v.isActive){*floats[i]=v.currentState;all=true;}",
+        "            }else{",
+        "                XrActionStateBoolean v{XR_TYPE_ACTION_STATE_BOOLEAN};",
+        "                if(getBool(session,&gi,&v)==XR_SUCCESS&&v.isActive){*buttons[i-4]=v.currentState==XR_TRUE;all=true;}",
+        "            }",
+        "        }",
+        "        state.active=all;",
+        "        if(!all){clear();return;}",
+        "        if(!live){LOGI(\"RightPad31: right controller actions active\");live=true;}",
+        "        if(profile&&pathString){",
+        "            XrInteractionProfileState v{XR_TYPE_INTERACTION_PROFILE_STATE};",
+        "            if(XR_SUCCEEDED(profile(session,hand,&v))&&v.interactionProfile!=lastProfile){",
+        "                lastProfile=v.interactionProfile;char name[256]{};uint32_t count=0;",
+        "                if(XR_SUCCEEDED(pathString(instance,lastProfile,sizeof name,&count,name)))LOGI(\"RightPad31: profile %s\",name);",
+        "            }",
+        "        }",
+        "        picopad::Publish(state);",
+        "    }",
+        "    void destroy(){",
+        "        clear();picopad::Publish({});",
+        "        if(set&&destroySet)destroySet(set);",
+        "        *this={};",
+        "    }",
+        "};",
+        "RightActions rightActions;",
+        "",
+        ""
+      ]
+    },
+    {
+      "at": 84,
+      "remove": 0,
+      "insert": [
+        "ID3D12RootSignature* g_fusionRoot=nullptr;",
+        "ID3D12PipelineState* g_fusionPso=nullptr;",
+        "volatile LONG g_fusionDraws=0,g_fusionFallback=0;"
+      ]
+    },
+    {
+      "at": 91,
+      "remove": 0,
+      "insert": [
+        "bool g_submittedCapture=false;"
       ]
     },
     {
@@ -894,6 +2501,212 @@
       ]
     },
     {
+      "at": 282,
+      "remove": 0,
+      "insert": [
+        "// Same-world-surface lighting correction. Geometry and image position always",
+        "// come from this eye. The other eye contributes only a bounded luminance delta,",
+        "// and only when the two submitted depth buffers agree on the surface.",
+        "Texture2D OtherEye : register(t1);",
+        "Texture2D<float> EyeDepth : register(t2);",
+        "Texture2D<float> OtherDepth : register(t3);",
+        "cbuffer Fusion : register(b1) {",
+        "    float4 fusionOwnTan, fusionOtherTan;",
+        "    float4 fusionR0, fusionR1, fusionR2;",
+        "    float4 fusionOwnDepth, fusionOtherDepth; // depth rows; w is flip",
+        "};",
+        "float RawDepth(Texture2D<float> dep, float2 uv) {",
+        "    uint w,h; dep.GetDimensions(w,h);",
+        "    int2 q=int2(clamp(uv,0.0,0.999999)*float2(w,h));",
+        "    return dep.Load(int3(q,0));",
+        "}",
+        "float DecodeDepth(float d,float4 row) {",
+        "    if(row.w>0.5)d=1.0-d;",
+        "    float den=d*row.z-row.x;",
+        "    return abs(den)<1e-7?1e6:abs(row.y/den);",
+        "}",
+        "float FusionZ(Texture2D<float> dep, float2 uv, float4 row) {",
+        "    return DecodeDepth(RawDepth(dep,uv),row);",
+        "}",
+        "bool FusionInside(float2 uv){return all(uv>0.002)&&all(uv<0.998);}",
+        "bool ClearSky(float2 uv,float raw) {",
+        "    if(!FusionInside(uv))return false;",
+        "    float atZero=DecodeDepth(0.0,fusionOwnDepth);",
+        "    float atOne=DecodeDepth(1.0,fusionOwnDepth);",
+        "    float clear=atZero>atOne?0.0:1.0;",
+        "    if(abs(raw-clear)>1e-7 || max(atZero,atOne)<100.0)return false;",
+        "    // Guard the skyline: the adjacent depth texels must also be clear.",
+        "    uint w,h; EyeDepth.GetDimensions(w,h);",
+        "    float2 t=1.0/float2(w,h);",
+        "    return abs(RawDepth(EyeDepth,uv+float2(t.x,0))-clear)<=1e-7 &&",
+        "           abs(RawDepth(EyeDepth,uv-float2(t.x,0))-clear)<=1e-7 &&",
+        "           abs(RawDepth(EyeDepth,uv+float2(0,t.y))-clear)<=1e-7 &&",
+        "           abs(RawDepth(EyeDepth,uv-float2(0,t.y))-clear)<=1e-7;",
+        "}",
+        "float FusionDelta(float2 uv,float3 own,float z) {",
+        "    if(!FusionInside(uv))return 0;",
+        "    if(z<0.15 || z>80.0)return 0;",
+        "    float2 ti=float2(lerp(fusionOwnTan.x,fusionOwnTan.y,uv.x),lerp(fusionOwnTan.z,fusionOwnTan.w,uv.y));",
+        "    float3 p=float3(ti*z,-z);",
+        "    float3 q=float3(dot(fusionR0.xyz,p)+fusionR0.w,dot(fusionR1.xyz,p)+fusionR1.w,dot(fusionR2.xyz,p)+fusionR2.w);",
+        "    float otherZ=-q.z;",
+        "    if(otherZ<0.15)return 0;",
+        "    float2 tt=q.xy/otherZ;",
+        "    float2 other=float2((tt.x-fusionOtherTan.x)/(fusionOtherTan.y-fusionOtherTan.x),(fusionOtherTan.z-tt.y)/(fusionOtherTan.z-fusionOtherTan.w));",
+        "    if(!FusionInside(other))return 0;",
+        "    float dz=FusionZ(OtherDepth,other,fusionOtherDepth);",
+        "    if(abs(dz-otherZ)>max(0.025,otherZ*0.025))return 0;",
+        "    float3 b=OtherEye.SampleLevel(S,other,0).rgb;",
+        "    float center=Luma(b-own);",
+        "    if(abs(center)<0.004 || abs(center)>0.28)return 0;",
+        "    // Use only neighbouring samples that remain on the same surface in both",
+        "    // eyes. A missing/occluded neighbour contributes nothing, never its colour.",
+        "    float sum=center, count=1;",
+        "    float edge=0; bool discontinuity=false;",
+        "    [unroll] for(int i=0;i<4;i++){",
+        "        float2 off= i==0?float2(2*p2.z,0):i==1?float2(-2*p2.z,0):i==2?float2(0,2*p2.w):float2(0,-2*p2.w);",
+        "        float2 u=uv+off,v=other+off;",
+        "        if(!FusionInside(u)||!FusionInside(v))continue;",
+        "        float za=FusionZ(EyeDepth,u,fusionOwnDepth),zb=FusionZ(OtherDepth,v,fusionOtherDepth);",
+        "        if(abs(za-z)>max(0.025,z*0.025)||abs(zb-otherZ)>max(0.025,otherZ*0.025)){discontinuity=true;continue;}",
+        "        edge=max(edge,max(abs(Luma(Fetch(u).rgb-own)),abs(Luma(OtherEye.SampleLevel(S,v,0).rgb-b))));",
+        "        float delta=Luma(OtherEye.SampleLevel(S,v,0).rgb-Fetch(u).rgb);",
+        "        if(delta*center<0 || abs(delta-center)>0.09)continue;",
+        "        sum+=delta;count+=1;",
+        "    }",
+        "    float shade=sum/count;",
+        "    // Suppress corrections on depth discontinuities or unsupported edges. No blur,",
+        "    // no resampling of the rendered geometry, no transfer from an occluded eye.",
+        "    float gain=lerp(0.22,0.44,saturate((count-1)/3));",
+        "    float protect=discontinuity ? 0 : (1-smoothstep(0.045,0.14,edge))*smoothstep(1,3,count);",
+        "    return clamp(shade*gain,-0.06,0.06)*protect;",
+        "}",
+        "float4 PSFusion(VO i):SV_Target {",
+        "    float2 uv=lerp(uvRect.xy,uvRect.zw,i.uv);",
+        "    float3 original=Fetch(uv).rgb;",
+        "    float d=RawDepth(EyeDepth,uv);",
+        "    if(ClearSky(uv,d))return float4(Out(original),1);",
+        "    float3 color=c0.x>0.5?Fxaa(uv):original;",
+        "    if(p1.y>0){",
+        "        float2 t=p2.zw;",
+        "        float3 b=(Fetch(uv+float2(t.x,0)).rgb+Fetch(uv-float2(t.x,0)).rgb+",
+        "                  Fetch(uv+float2(0,t.y)).rgb+Fetch(uv-float2(0,t.y)).rgb)*0.25;",
+        "        color+=clamp(dot(color-b,float3(.2126,.7152,.0722))*p1.y,-.035,.035);",
+        "    }",
+        "    color+=FusionDelta(uv,original,DecodeDepth(d,fusionOwnDepth));",
+        "    return float4(Out(color),1);",
+        "}",
+        "",
+        ""
+      ]
+    },
+    {
+      "at": 488,
+      "remove": 0,
+      "insert": [
+        "    // Optional independent pipeline. If any part is unavailable, the original",
+        "    // true stereo blit continues normally.",
+        "    D3D12_DESCRIPTOR_RANGE fr[4]{};",
+        "    D3D12_ROOT_PARAMETER fp[6]{};",
+        "    fp[0]=rp[0];",
+        "    fp[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;",
+        "    fp[1].Constants={1,0,28};",
+        "    fp[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;",
+        "    for(int i=0;i<4;i++){",
+        "        fr[i]={D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,(UINT)i,0,0};",
+        "        fp[i+2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;",
+        "        fp[i+2].DescriptorTable={1,&fr[i]};",
+        "        fp[i+2].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;",
+        "    }",
+        "    D3D12_ROOT_SIGNATURE_DESC fd{6,fp,1,&ss,D3D12_ROOT_SIGNATURE_FLAG_NONE};",
+        "    ID3DBlob *fsig=nullptr,*ferr=nullptr;",
+        "    if(SUCCEEDED(ser(&fd,D3D_ROOT_SIGNATURE_VERSION_1,&fsig,&ferr))){",
+        "        g_dev->CreateRootSignature(0,fsig->GetBufferPointer(),fsig->GetBufferSize(),__uuidof(ID3D12RootSignature),(void**)&g_fusionRoot);",
+        "        fsig->Release();",
+        "    }",
+        "    if(ferr)ferr->Release();",
+        "    if(g_fusionRoot){",
+        "        ID3DBlob* ps=Compile(comp,\"PSFusion\",\"ps_5_0\");",
+        "        if(ps){",
+        "            auto fpd=pd;fpd.pRootSignature=g_fusionRoot;fpd.PS={ps->GetBufferPointer(),ps->GetBufferSize()};",
+        "            g_dev->CreateGraphicsPipelineState(&fpd,__uuidof(ID3D12PipelineState),(void**)&g_fusionPso);",
+        "            ps->Release();",
+        "        }",
+        "    }",
+        "    LOGI(\"Fusion30: surface consistency pipeline %s\",g_fusionPso?\"ready; clear sky bypasses the edge filter\":\"unavailable, original stereo retained\");"
+      ]
+    },
+    {
+      "at": 557,
+      "remove": 0,
+      "insert": [
+        "    g_submittedCapture=true;"
+      ]
+    },
+    {
+      "at": 562,
+      "remove": 1,
+      "insert": [
+        "        XrResult result=XR_ERROR_FEATURE_UNSUPPORTED;",
+        "        if(g_submittedCapture){",
+        "            ci.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;",
+        "            result=p_xrCreateSwapchain(g_sess,&ci,&g_eye[e].sc);",
+        "            if(XR_FAILED(result)){",
+        "                g_submittedCapture=false;",
+        "                ci.usageFlags &= ~XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;",
+        "                g_eye[e].sc=XR_NULL_HANDLE;",
+        "                LOGI(\"XR eye capture: runtime declined transfer source, raw capture retained\");",
+        "            }",
+        "        }",
+        "        if(!g_submittedCapture)result=p_xrCreateSwapchain(g_sess,&ci,&g_eye[e].sc);",
+        "        if(!Ok(result,\"xrCreateSwapchain\"))return false;"
+      ]
+    },
+    {
+      "at": 594,
+      "remove": 0,
+      "insert": [
+        "    rightActions.destroy();"
+      ]
+    },
+    {
+      "at": 632,
+      "remove": 0,
+      "insert": [
+        "struct FusionConsts {float ownTan[4],otherTan[4],rot[3][4],ownDepth[4],otherDepth[4];};",
+        "static_assert(sizeof(FusionConsts)==28*sizeof(float),\"Fusion constant layout\");",
+        "",
+        "bool FusionData(Slot* const* s,const int* idx,int eye,FusionConsts& k,Slot*& d,Slot*& otherDepth){",
+        "    if(!g_fusionPso || !s[0] || !s[1] || idx[0]<0 || idx[1]<0 || g_set.safeMode ||",
+        "       g_set.swapEyes || fabsf(g_set.aerAlignH)>0.001f || fabsf(g_set.aerAlignV)>0.001f ||",
+        "       s[0]->rec.mode!=MODE_STEREO || s[1]->rec.mode!=MODE_STEREO ||",
+        "       !s[0]->rec.tick || s[0]->rec.tick!=s[1]->rec.tick || s[0]->rec.epoch!=s[1]->rec.epoch)return false;",
+        "    d=&comp::g_eyeDepth[eye][idx[eye]];",
+        "    otherDepth=&comp::g_eyeDepth[eye^1][idx[eye^1]];",
+        "    const auto& a=s[eye]->rec;const auto& b=s[eye^1]->rec;",
+        "    if(!d->tex || !otherDepth->tex || d->rec.seq!=a.seq || otherDepth->rec.seq!=b.seq ||",
+        "       d->copyValue!=s[eye]->copyValue || otherDepth->copyValue!=s[eye^1]->copyValue ||",
+        "       d->rec.epoch!=a.epoch || otherDepth->rec.epoch!=b.epoch)return false;",
+        "    if(fabsf(a.depthRow[1])<1e-6f || fabsf(b.depthRow[1])<1e-6f ||",
+        "       fabsf(a.depthRow[2])<0.1f || fabsf(b.depthRow[2])<0.1f)return false;",
+        "    memcpy(k.ownTan,a.tan,sizeof k.ownTan);",
+        "    memcpy(k.otherTan,b.tan,sizeof k.otherTan);",
+        "    const auto& p=a.pose[eye];const auto& q=b.pose[eye^1];",
+        "    Mat4 own=FromPose({p.qx,p.qy,p.qz,p.qw},{p.px,p.py,p.pz});",
+        "    Mat4 other=FromPose({q.qx,q.qy,q.qz,q.qw},{q.px,q.py,q.pz});",
+        "    Mat4 rel=Mul(RigidInverse(other),own);",
+        "    const float scale=g_set.worldScale*g_set.ipdScale;",
+        "    for(int i=0;i<3;i++){",
+        "        for(int j=0;j<3;j++)k.rot[i][j]=rel.m[j*4+i];",
+        "        k.rot[i][3]=rel.m[12+i]*scale;",
+        "        k.ownDepth[i]=a.depthRow[i];k.otherDepth[i]=b.depthRow[i];",
+        "    }",
+        "    k.ownDepth[3]=k.otherDepth[3]=g_set.reconDepth==0?0.f:1.f;",
+        "    return true;",
+        "}"
+      ]
+    },
+    {
       "at": 640,
       "remove": 1,
       "insert": [
@@ -947,9 +2760,40 @@
       "remove": 0,
       "insert": [
         "    static XrCompositionLayerProjectionView lastPv[2]; static bool lastPvOk = false;",
+        "    static captureSequence::Burst burst;",
+        "    if(InterlockedExchange(&captureSequence::request,0)){",
+        "        if(burst.begin(GetTickCount64()))LOGI(\"Stereo sequence: started, six fresh pairs\");",
+        "    }",
+        "    if(burst.expire(GetTickCount64())){",
+        "        LOGI(\"Stereo sequence: ended after timeout, captured %ld/6\",burst.captured);",
+        "        layout::tell(layout::Hint::PhotoFailed,3000);",
+        "    }",
         "    bool waitingForHoloPair=false;",
         "    static optics::Gap depthGap;",
+        "    auto matchingDepth=[](const Slot* color,const Slot* depth){",
+        "        return color && depth && color->copyValue==depth->copyValue &&",
+        "            color->rec.seq==depth->rec.seq && color->rec.epoch==depth->rec.epoch &&",
+        "            color->rec.kind==FRAME_MONO && depth->rec.kind==FRAME_MONO &&",
+        "            color->rec.mode==MODE_RECON && depth->rec.mode==MODE_RECON;",
+        "    };",
         "    static unsigned long long depthWait=0, depthOk=0, depthFail=0;"
+      ]
+    },
+    {
+      "at": 752,
+      "remove": 1,
+      "insert": [
+        "        const bool strictPair = g_set.vrMode==MODE_STEREO;",
+        "        if(strictPair && comp::HostTakePair(idx))",
+        "            for(int i=0;i<2;i++)s[i]=&comp::g_slots[i][idx[i]];",
+        "        for (int c = strictPair?2:0; c < 5; c++) { int i; if (comp::HostTake(c, &i, &gpuWait)) { idx[c] = i; s[c] = &comp::g_slots[c][i]; } }"
+      ]
+    },
+    {
+      "at": 765,
+      "remove": 1,
+      "insert": [
+        "        if (!strictPair && s[0] && s[1] && s[0]->rec.kind == FRAME_EYE && s[1]->rec.kind == FRAME_EYE) {"
       ]
     },
     {
@@ -964,7 +2808,7 @@
         "                (unsigned)InterlockedCompareExchange(&holoCutEpoch,0,0),newestEye,newestC);",
         "        if (!waitingForHoloPair && s[2] && newestC>newestEye && s[2]->rec.kind==FRAME_MONO &&",
         "            s[2]->rec.mode==MODE_RECON && g_set.vrMode==MODE_RECON) {",
-        "            const bool matched=s[4] && s[2]->rec.seq==s[4]->rec.seq;",
+        "            const bool matched=matchingDepth(s[2],s[4]);",
         "            const bool chains=lastPvOk && lastPv[0].subImage.swapchain==g_eye[0].sc &&",
         "                              lastPv[1].subImage.swapchain==g_eye[1].sc;",
         "            waitingForHoloPair=depthGap.reuse(true,chains,matched,s[2]->rec.epoch);",
@@ -976,12 +2820,47 @@
       ]
     },
     {
-      "at": 844,
+      "at": 783,
+      "remove": 1,
+      "insert": [
+        "        if (flat && !g_wasFlat) g_screenAnchor.valid = g_panelAnchor.valid = false;"
+      ]
+    },
+    {
+      "at": 785,
+      "remove": 1,
+      "insert": [
+        "        InterlockedExchange(&layout::screenMM,LONG(g_set.screenDistance*1000.f+.5f));",
+        "        static float lastCinema=-1;",
+        "        const float distCinema=layout::read().values.distance(g_set.screenDistance);",
+        "        if(fabsf(lastCinema-distCinema)>.0005f)g_panelAnchor.valid=false;",
+        "        if (!g_screenAnchor.valid || fabsf(lastCinema-distCinema)>.0005f){",
+        "            SetAnchor(g_screenAnchor, views, distCinema);lastCinema=distCinema;",
+        "        }"
+      ]
+    },
+    {
+      "at": 788,
+      "remove": 1,
+      "insert": [
+        "        bool hudShow = s[3] && (!strictPair || !eyes || s[3]->rec.epoch==s[0]->rec.epoch) && (eyes || mono) && HudLayerOn() && (fs.predictedDisplayTime - s[3]->rec.poseTime) < 500000000LL;"
+      ]
+    },
+    {
+      "at": 819,
       "remove": 0,
+      "insert": [
+        "            if(!g_set.reconUiFront && g_set.hudStereo!=1)Dp=std::min(Dp,hudDepth::DialogueLimit);"
+      ]
+    },
+    {
+      "at": 844,
+      "remove": 1,
       "insert": [
         "        static LONG lastLayout=0;",
         "        LONG serial=InterlockedCompareExchange(&layout::serial,0,0);",
-        "        if(lastLayout!=serial){g_panelAnchor.valid=false;lastLayout=serial;}"
+        "        if(lastLayout!=serial){g_panelAnchor.valid=false;lastLayout=serial;}",
+        "        if (ps != g_panelSerial || !g_panelAnchor.valid) { g_panelSerial = ps; SetAnchor(g_panelAnchor, views, distCinema); }"
       ]
     },
     {
@@ -999,14 +2878,21 @@
         "        if(InterlockedExchange(&calm::pace72,slow)!=slow)",
         "            LOGI(\"Calm: game pacing follows %s\",slow?\"confirmed 72 Hz host\":\"display\");",
         "        static layout::GuideDock dock;",
-        "        float guideHeight=dock.offset(layoutEdit)*g_set.menuDistance;",
+        "        float guideHeight=dock.offset(layoutEdit)*distCinema;",
         "        bool toast=!guide.menu && layoutEdit.selected<0 && guide.note.kind!=layout::Hint::None &&",
         "                   (eyes || (mono && s[2]->rec.mode==MODE_RECON)) && (InterlockedCompareExchange(&layout::ready,0,0) || layout::padNote(guide.note.kind));",
         "        static bool priorToast=false;",
-        "        if(toast && !priorToast)SetAnchor(g_panelAnchor,views,g_set.menuDistance);",
+        "        if(toast && !priorToast)SetAnchor(g_panelAnchor,views,distCinema);",
         "        priorToast=toast;",
         "        bool panelOk = (guide.menu || layoutEdit.selected>=0 || toast) && panel::Render(g_list, status);",
         "        const auto room=layout::getRoom();"
+      ]
+    },
+    {
+      "at": 916,
+      "remove": 1,
+      "insert": [
+        "            reconOn = rdy && matchingDepth(src,s[4]) && s[4]->w && s[4]->h && s[4]->w <= src->w && s[4]->h <= src->h &&"
       ]
     },
     {
@@ -1034,23 +2920,62 @@
       ]
     },
     {
+      "at": 1003,
+      "remove": 5,
+      "insert": [
+        "                    FusionConsts fc{};Slot* ownD=nullptr;Slot* otherD=nullptr;",
+        "                    bool fuse=!mono && !recon && k.p1[3]<0.5f && FusionData(s,idx,e,fc,ownD,otherD);",
+        "                    if(s[0] && s[1] && !mono && !recon && s[0]->rec.mode==MODE_STEREO){",
+        "                        if(fuse)InterlockedIncrement(&g_fusionDraws);else InterlockedIncrement(&g_fusionFallback);",
+        "                    }",
+        "                    if(fuse){",
+        "                        Slot* other=s[e^1];",
+        "                        Barrier(other->tex,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);",
+        "                        Barrier(ownD->tex,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);",
+        "                        Barrier(otherD->tex,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);",
+        "                        g_list->SetGraphicsRootSignature(g_fusionRoot);",
+        "                        g_list->SetPipelineState(g_fusionPso);",
+        "                        g_list->SetGraphicsRoot32BitConstants(0,28,&k,0);",
+        "                        g_list->SetGraphicsRoot32BitConstants(1,28,&fc,0);",
+        "                        g_list->SetGraphicsRootDescriptorTable(2,srv);",
+        "                        g_list->SetGraphicsRootDescriptorTable(3,Srv(SlotView(e^1,idx[e^1]),other->tex,other->gen,other->fmt));",
+        "                        g_list->SetGraphicsRootDescriptorTable(4,Srv(21+4*e+idx[e],ownD->tex,ownD->gen,ownD->fmt));",
+        "                        g_list->SetGraphicsRootDescriptorTable(5,Srv(21+4*(e^1)+idx[e^1],otherD->tex,otherD->gen,otherD->fmt));",
+        "                        g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);",
+        "                        g_list->DrawInstanced(3,1,0,0);",
+        "                        Barrier(other->tex,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);",
+        "                        Barrier(ownD->tex,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);",
+        "                        Barrier(otherD->tex,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);",
+        "                        g_list->SetGraphicsRootSignature(g_rootSig);",
+        "                        if(e==0)LOG_ONCE(\"Fusion30: synchronized stereo depths %ux%u, surface correction active\",ownD->w,ownD->h);",
+        "                    }else {",
+        "                        g_list->SetPipelineState(g_psoBlit);",
+        "                        g_list->SetGraphicsRoot32BitConstants(0, 28, &k, 0);",
+        "                        g_list->SetGraphicsRootDescriptorTable(1, srv);",
+        "                        g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);",
+        "                        g_list->DrawInstanced(3, 1, 0, 0);",
+        "                    }"
+      ]
+    },
+    {
       "at": 1070,
       "remove": 1,
       "insert": [
         "                XrView eyeView=cur;eyeView.pose=pv[e].pose;",
         "                if(toast){",
         "                    float alpha=std::clamp(float(double(guide.note.until)-double(GetTickCount64()))/280.f,0.f,1.f);",
-        "                    DrawQuad(e,eyeView,g_panelAnchor,g_set.menuDistance*1.16f,134.f/1280.f,.24f*g_set.menuDistance,srv,alpha,false,false,false,0);",
+        "                    DrawQuad(e,eyeView,g_panelAnchor,distCinema*1.16f,134.f/1280.f,.24f*distCinema,srv,alpha,false,false,false,0);",
         "                }else if(layoutEdit.selected>=0 && !guide.menu){",
         "                    // Shared world pose, per-eye projection. Selected sample",
         "                    // is last, so it can always be seen through overlapping HUD.",
         "                    for(int pass=0;pass<2;pass++)for(int i=1;i<layout::Count;i++){",
         "                        if((i==layoutEdit.selected)!=(pass==1))continue;",
         "                        auto r=layoutEdit.values.row[i];bool badge=layout::plate(i);",
+        "                        if(i==layout::Dialogue)r.z=std::min(r.z,hudDepth::DialogueLimit);",
         "                        float depth=badge?4.f:r.z;",
         "                        float yaw=room.valid?room.yaw:g_panelAnchor.yaw;",
         "                        Vec3 forward{-sinf(yaw),0,-cosf(yaw)},right{cosf(yaw),0,-sinf(yaw)};",
-        "                        Vec3 start=room.valid?room.origin:g_panelAnchor.pos-forward*g_set.menuDistance;",
+        "                        Vec3 start=room.valid?room.origin:g_panelAnchor.pos-forward*distCinema;",
         "                        float hw=room.valid?room.hw:.61f;",
         "                        float x=(i==layout::Pawn?-.59f:.59f)+r.x;",
         "                        float y=.25f+r.y;",
@@ -1060,8 +2985,8 @@
         "                        float width=(badge?depth:3.2f)*hw*r.size*(i==layout::Map?.36f:i==layout::Other?.62f:.45f);",
         "                        DrawQuad(e,eyeView,a,width,1.f,y,srv,pass?1.f:.67f,false,false,false,i,badge?nullptr:&arc);",
         "                    }",
-        "                    DrawQuad(e,eyeView,g_panelAnchor,g_set.menuDistance*1.22f,layout::strip/1280.f,guideHeight,srv,1.f,false,false,false,0);",
-        "                }else DrawQuad(e, cur, g_panelAnchor, g_set.menuWidth, (float)panel::Height() / (float)panel::Width(), -0.05f, srv, 1.f, false, false);"
+        "                    DrawQuad(e,eyeView,g_panelAnchor,distCinema*1.22f,layout::strip/1280.f,guideHeight,srv,1.f,false,false,false,0);",
+        "                }else DrawQuad(e, cur, g_panelAnchor, g_set.menuWidth*distCinema/1.05f, (float)panel::Height() / (float)panel::Width(), -0.05f, srv, 1.f, false, false);"
       ]
     },
     {
@@ -1072,27 +2997,57 @@
         "        // Read only DD2VR's own source textures, before the XR runtime or",
         "        // encoder. Both slots belong to this projection submission.",
         "        bool grabbed=false;",
+        "        bool burstGrab=false;",
+        "        const bool validEyes=!reconPic && eyes && s[0] && s[1] && s[0]->tex && s[1]->tex &&",
+        "            s[0]->tex!=s[1]->tex && s[0]->rec.epoch==s[1]->rec.epoch;",
+        "        const ULONGLONG captureTime=GetTickCount64();",
+        "        const bool cinemaOnly=!eyes && !mono && s[2] && s[2]->tex && g_submittedCapture;",
+        "        const ULONGLONG seqL=cinemaOnly?s[2]->rec.seq:reconPic && reconOn?s[2]->rec.seq:(validEyes?s[0]->rec.seq:0);",
+        "        const ULONGLONG seqR=cinemaOnly?seqL:reconPic && reconOn?seqL:(validEyes?s[1]->rec.seq:0);",
+        "        const bool wantBurst=burst.due(captureTime,seqL,seqR,eyegrab::Ready());",
+        "        const bool wantSingle=layoutEdit.selected>=0 && !burst.active &&",
+        "            (cinemaOnly || reconOn || validEyes) && eyegrab::Ready() &&",
+        "            InterlockedExchange(&layout::capture,0);",
         "        depthGap.submitted(reconOn, reconOn?s[2]->rec.epoch:0);",
         "        if(reconPic){",
         "            if(reconOn)++depthOk; else ++depthFail;",
         "            if((depthOk+depthFail)%450==1 || (reconOn && depthOk==1))",
         "                LOGI(\"Optics: reconstructed refreshes %llu, no depth or warmup %llu, delayed once %llu\",depthOk,depthFail,depthWait);",
-        "            if(layoutEdit.selected>=0 && InterlockedExchange(&layout::capture,0)){",
+        "            if(reconOn && (wantBurst || wantSingle)){",
         "                grabbed=reconOn && recon::CaptureView(g_list,s[2]->rec.seq,eyegrab::Record);",
         "                layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,grabbed?6500:3000);",
         "                if(grabbed) LOGI(\"Optics: reconstructed LR before blit seq %llu epoch %u\",",
         "                           (unsigned long long)s[2]->rec.seq,s[2]->rec.epoch);",
         "            }",
         "        }",
-        "        if(eyes && s[0] && s[1] && s[0]->tex && s[1]->tex && s[0]->tex!=s[1]->tex &&",
-        "           s[0]->rec.epoch==s[1]->rec.epoch && layoutEdit.selected>=0 &&",
-        "           InterlockedExchange(&layout::capture,0)){",
+        "        if(!reconPic && validEyes && (wantBurst || wantSingle)){",
         "            for(int i=0;i<2;i++)Barrier(s[i]->tex,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);",
         "            grabbed=eyegrab::Record(g_list,s[0]->tex,s[1]->tex);",
         "            layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,grabbed?6500:3000);",
         "            for(int i=0;i<2;i++)Barrier(s[i]->tex,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_COMMON);",
         "            if(grabbed)LOGI(\"HUD2: paired capture L %llu R %llu epoch %u\",",
-        "                (unsigned long long)s[0]->rec.seq,(unsigned long long)s[1]->rec.seq,s[0]->rec.epoch);"
+        "                (unsigned long long)s[0]->rec.seq,(unsigned long long)s[1]->rec.seq,s[0]->rec.epoch);",
+        "        }",
+        "        burstGrab=grabbed && wantBurst;",
+        "        const bool cinemaGrab=cinemaOnly && (wantBurst || wantSingle);",
+        "        if((grabbed || cinemaGrab) && g_submittedCapture){",
+        "            // Read the exact rendered eye images, including the HUD and crops,",
+        "            // while each swapchain image is still acquired. Restore its state.",
+        "            for(int e=0;e<2;e++)Barrier(g_eye[e].img[imgIdx[e]],D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);",
+        "            bool finalGrabbed=eyegrab::RecordSubmitted(g_list,g_eye[0].img[imgIdx[0]],g_eye[1].img[imgIdx[1]]);",
+        "            for(int e=0;e<2;e++)Barrier(g_eye[e].img[imgIdx[e]],D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);",
+        "            if(cinemaGrab){",
+        "                grabbed=finalGrabbed;burstGrab=grabbed && wantBurst;",
+        "                layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,3000);",
+        "                LOGI(\"Cinema35: flat screen, submitted pair only, success=%d\",int(grabbed));",
+        "            }",
+        "            if(finalGrabbed)LOGI(\"XR eye capture: submitted %u x %u per eye, mode %d\",g_recW,g_recH,VrActiveMode());",
+        "        }",
+        "        if(burstGrab){",
+        "            bool finished=burst.record(captureTime,seqL,seqR);",
+        "            LOGI(\"Stereo sequence: sample %ld/6 mode %d L %llu R %llu at %llu ms\",",
+        "                 burst.captured,VrActiveMode(),seqL,seqR,captureTime-burst.started);",
+        "            if(finished)LOGI(\"Stereo sequence: six pairs queued for PNG export\");"
       ]
     },
     {
@@ -1154,122 +3109,61 @@
       ]
     },
     {
+      "at": 1180,
+      "remove": 0,
+      "insert": [
+        "    const char* picoExtension=\"XR_BD_controller_interaction\";",
+        "    bool picoController=has(picoExtension);",
+        "    if(picoController)exts.push_back(picoExtension);"
+      ]
+    },
+    {
+      "at": 1181,
+      "remove": 1,
+      "insert": [
+        "    for (auto& e : extraList) { if (has(e.c_str())) {if(std::none_of(exts.begin(),exts.end(),[&](const char* x){return e==x;}))exts.push_back(e.c_str());} else if (first) LOGW(\"xr: extension %s requested in xr_extensions is not offered - skipped\", e.c_str()); }"
+      ]
+    },
+    {
+      "at": 1192,
+      "remove": 0,
+      "insert": [
+        "    }",
+        "    if(XR_FAILED(cr)&&picoController){",
+        "        LOGW(\"RightPad31: PICO extension declined, retrying with standard controller profiles\");",
+        "        picoController=false;",
+        "        exts.erase(std::remove_if(exts.begin(),exts.end(),[&](const char* e){return !strcmp(e,picoExtension);}),exts.end());",
+        "        ci.enabledExtensionCount=(uint32_t)exts.size();ci.enabledExtensionNames=exts.data();",
+        "        cr=p_CreateInstance(&ci,&g_inst);"
+      ]
+    },
+    {
       "at": 1207,
       "remove": 1,
       "insert": [
         "    XrInstanceProperties ip{ XR_TYPE_INSTANCE_PROPERTIES }; p_xrGetInstanceProperties(g_inst, &ip); g_runtimeName = ip.runtimeName; pico1146 = g_runtimeName==\"PICO XR Runtime\" && ip.runtimeVersion==XR_MAKE_VERSION(1,1,46);"
       ]
-    }
-  ],
-  "recon.cpp": [
+    },
     {
-      "at": 0,
+      "at": 1235,
       "remove": 0,
       "insert": [
-        "#include \"ViewPolicy.h\""
+        "    rightActions.init(g_inst,g_sess,picoController);"
       ]
     },
     {
-      "at": 731,
+      "at": 1256,
       "remove": 0,
       "insert": [
-        "",
-        "void BeginView(uint32_t epoch,const EyeIn& in) {",
-        "    static optics::Stream stream;",
-        "    if (!stream.changed(epoch,in)) return;",
-        "    for(auto& eye:g_eye) eye.havePrev=false;",
-        "    LOGI(\"Optics: fresh pair after cut or input change epoch %u seq %llu at %ux%u depth %ux%u\",",
-        "         epoch,(unsigned long long)in.seq,in.picW,in.picH,in.depW,in.depH);",
-        "}",
-        "bool CaptureView(ID3D12GraphicsCommandList* list,uint64_t seq,Recorder record) {",
-        "    if(!list || !record || g_seq!=seq || !g_ok || !g_eye[0].img.r || !g_eye[1].img.r)return false;",
-        "    auto a=g_eye[0].img.st,b=g_eye[1].img.st;",
-        "    for(auto& eye:g_eye)Use(list,eye.img,D3D12_RESOURCE_STATE_COPY_SOURCE);",
-        "    const bool ok=record(list,g_eye[0].img.r,g_eye[1].img.r);",
-        "    Use(list,g_eye[0].img,a);Use(list,g_eye[1].img,b);",
-        "    return ok;",
-        "}"
-      ]
-    }
-  ],
-  "recon_shader.h": [
-    {
-      "at": 115,
-      "remove": 1,
-      "insert": [
-        "    int dirEdge = R0.w < 0 ? 1 : -1; \\",
-        "    float sideZ = sZ[gt.y+1][gt.x+2+dirEdge]; \\",
-        "    float backZ = sZ[gt.y+1][gt.x+2-dirEdge]; \\",
-        "    bool fringe = pa.z < pa.x && (FLAGS2 & 8) != 0 && sideZ < 0.90*z && abs(z-backZ) < 0.08*z && \\",
-        "        abs(R0.w) * pb.x * (z-sideZ) > 3.0 * (UVR.y-UVR.x) * z * sideZ; \\",
-        "    if (!fringe && dist >= 0.02) { \\"
+        "        rightActions.poll(g_inst,g_sess,g_running && g_state==XR_SESSION_STATE_FOCUSED);"
       ]
     },
     {
-      "at": 380,
-      "remove": 1,
-      "insert": [
-        "    bool cand = nG > 0 && (tid < 35 || (tid == 127 && (FLAGS & 512) != 0));"
-      ]
-    },
-    {
-      "at": 701,
-      "remove": 1,
-      "insert": [
-        "            if (kq == NONE || asfloat(kq) < zthr) continue;"
-      ]
-    },
-    {
-      "at": 860,
+      "at": 1349,
       "remove": 0,
       "insert": [
-        "                            // Do not use the opposite surface to widen the temporal clamp.",
-        "                            if (abs(zl-z) > 0.04*z) c1 = col;",
-        "                            if (abs(zr-z) > 0.04*z) c2 = col;"
-      ]
-    },
-    {
-      "at": 907,
-      "remove": 2,
-      "insert": [
-        "                                    // Bilinear history and sharpening can straddle a moving silhouette.",
-        "                                    // Only reuse a point on the same surface within the current background envelope.",
-        "                                    int2 hp = clamp(int2(pu * pb.xy), int2(0,0), int2(pb.xy)-1);",
-        "                                    float4 prev = HistP.Load(int3(hp,0));",
-        "                                    float3 hc = clamp(prev.rgb, lo - 0.015, hi + 0.015);",
-        "                                    float3 residual = abs(hc - prev.rgb);",
-        "                                    float trust = saturate(1.0 - 12.0 * max(residual.r, max(residual.g, residual.b)));",
-        "                                    if (abs(abs(prev.a) - dPrev) <= 0.04 * dPrev)",
-        "                                        fill = lerp(fill, hc, hStrength * trust);"
-      ]
-    },
-    {
-      "at": 921,
-      "remove": 1,
-      "insert": [
-        "                            if (kq == NONE || asfloat(kq) < zthr) continue;"
-      ]
-    },
-    {
-      "at": 1007,
-      "remove": 1,
-      "insert": [
-        "            float3 delta = abs(t.rgb - c.rgb);",
-        "            // Preserve subpixel AA, but never paint a contrasting inferred strip over a measured silhouette.",
-        "            if (t.a > 1.5 || (!isGap && t.a > 0.5 && max(delta.r,max(delta.g,delta.b)) > 0.04)) continue;",
-        "            if (zr > 0 && zq > 0 && abs(zq - zr) > 0.03 * zr) continue;",
-        "            if (isGap && zr <= 0 && t.a < 0.5) continue;   // outside, or a nearer surface"
-      ]
-    },
-    {
-      "at": 1017,
-      "remove": 1,
-      "insert": [
-        "            float3 delta = abs(t.rgb - c.rgb);",
-        "            // Preserve subpixel AA, but never paint a contrasting inferred strip over a measured silhouette.",
-        "            if (t.a > 1.5 || (!isGap && t.a > 0.5 && max(delta.r,max(delta.g,delta.b)) > 0.04)) continue;",
-        "            if (zr > 0 && zq > 0 && abs(zq - zr) > 0.03 * zr) continue;",
-        "            if (isGap && zr <= 0 && t.a < 0.5) continue;"
+        "    LONG corrected=InterlockedExchange(&g_fusionDraws,0),fallback=InterlockedExchange(&g_fusionFallback,0);",
+        "    if(corrected||fallback)LOGI(\"Fusion30: eye draws corrected %ld, original fallback %ld\",corrected,fallback);"
       ]
     }
   ]

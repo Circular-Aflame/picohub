@@ -56,6 +56,8 @@ struct Profile {
     float tilt=0.f;
     bool centered=false;
     int clear=2;
+    float cinema=0; // zero inherits the DD2VR screen setting
+    float distance(float fallback)const{return cinema>0?cinema:fallback;}
 };
 struct Surface { Vec3 center,right,up; };
 struct Tag {Vec3 anchor{}; float u=0,v=0;};
@@ -105,6 +107,8 @@ struct State {
 };
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline State live{};
+inline volatile LONG screenMM=4000;
+inline float screenDefault(){return InterlockedCompareExchange(&screenMM,0,0)*.001f;}
 inline volatile LONG ready=0, blocked=-1, editing=0, serial=0;
 inline volatile LONG titleSeen=0;
 inline bool open(){return InterlockedCompareExchange(&editing,0,0)!=0;}
@@ -191,6 +195,8 @@ inline Profile load(){
         a.centered=center==1;
         int clear=1;
         if(fscanf(f,"%d",&clear)==1 && clear>=0 && clear<=2)a.clear=clear;
+        float dist=0;
+        if(fscanf(f,"%f",&dist)==1 && std::isfinite(dist) && dist>=1 && dist<=10)a.cinema=dist;
     }
     fclose(f);return ok?a:Profile{};
 }
@@ -201,7 +207,7 @@ inline bool save(const Profile& a){
     if(!f)return false;
     bool ok=true;
     for(auto r:a.row) if(fprintf(f,"%.5f %.5f %.5f %.5f\n",r.x,r.y,r.z,r.size)<0)ok=false;
-    if(fprintf(f,"%.2f %d\n%d\n",a.tilt,a.centered?1:0,a.clear)<0)ok=false;
+    if(fprintf(f,"%.2f %d\n%d\n%.3f\n",a.tilt,a.centered?1:0,a.clear,a.cinema)<0)ok=false;
     if(fclose(f)!=0)ok=false;
     return ok && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
 }

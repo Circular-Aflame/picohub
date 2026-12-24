@@ -37,7 +37,8 @@ foreach($file in $changes.Keys){
     }
     [IO.File]::WriteAllLines("$src\$file",$rows)
 }
-foreach($file in 'Edit.h','Hold.h','Layout.h','eyegrab.cpp','Cadence.h','Glyphs.h','Guide.h','PicoStart.h','ViewPolicy.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
+foreach($file in 'Cadence.h','Cinema.h','DepthIdentity.h','Edit.h','eyegrab.cpp','Glyphs.h','Guide.h','Hold.h','Layout.h','PicoStart.h','StereoStreamline.cpp','StereoStreamline.h','Twin.h','ViewPolicy.h','CaptureSequence.h','CutRetry.h','HudOcclusion.h','LightingScope.h','PicoRightPad.h','StableVP.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
+Copy-Item "$PSScriptRoot\overlay\streamline" $src -Recurse
 $oldPath=$env:PATH;$env:PATH="$cc;$oldPath"
 Push-Location $Work
 try{
@@ -72,8 +73,8 @@ try{
     if($LASTEXITCODE){throw 'Strip failed'}
     $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Work\dxgi.dll"))
     if(!$text.Contains('MenuAlign: installed')){throw 'Missing menu selection fix'}
-    foreach($marker in 'PICO 1.1.46 size fix active','CameraLab verified','HUD2: paired capture','Holoport: Joint v8','Calm: detail mode','Optics 12 fixed rig','PICO startup:','Clear: confirmed DD2'){
+    foreach($marker in 'PICO startup:','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
-    if($text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}
+    if($text.Contains('PRIVATE BENCH') -or $text.Contains('LabClone28') -or $text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}
 }finally{Pop-Location;$env:PATH=$oldPath}
