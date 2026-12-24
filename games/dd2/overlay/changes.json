@@ -973,6 +973,49 @@
       ]
     },
     {
+      "at": 183,
+      "remove": 0,
+      "insert": [
+        "    static uintptr_t lateLandscapeBegin=0, lateLandscapeEnd=0;"
+      ]
+    },
+    {
+      "at": 188,
+      "remove": 0,
+      "insert": [
+        "        // DD2 TDB83 schedules terrain preparation before WaitRendering and",
+        "        // consumes it just after WaitRendering. The replay starts after the",
+        "        // original preparation. Pair it with the replayed end; the game tick",
+        "        // and pre-WaitRendering gameplay entries still execute only once.",
+        "        if(tdb::Version()==83){",
+        "            const uintptr_t begin=FindEntry(\"BeginLateUpdateLandscape\");",
+        "            const uintptr_t end=FindEntry(\"EndLateUpdateLandscape\");",
+        "            if(begin && end && Rd<uintptr_t>(begin+8) && Rd<uintptr_t>(end+8) &&",
+        "               EntryPrio(begin)<EntryPrio(a) && EntryPrio(a)<EntryPrio(end) && EntryPrio(end)<EntryPrio(b)){",
+        "                lateLandscapeBegin=begin;",
+        "                lateLandscapeEnd=end;",
+        "            }",
+        "        }"
+      ]
+    },
+    {
+      "at": 213,
+      "remove": 1,
+      "insert": [
+        "    for(uintptr_t f : chain){",
+        "        if(f==lateLandscapeEnd && lateLandscapeBegin){",
+        "            auto prepare=Rd<void (*)(void*)>(lateLandscapeBegin+8);",
+        "            if(prepare){",
+        "                prepare(Rd<void*>(lateLandscapeBegin));",
+        "                LOG_ONCE(\"Landscape38: paired late terrain preparation on the second stereo pass\");",
+        "            }",
+        "        }",
+        "        auto fn=Rd<void (*)(void*)>(f+8);",
+        "        if(fn)fn(Rd<void*>(f));",
+        "    }"
+      ]
+    },
+    {
       "at": 237,
       "remove": 0,
       "insert": [
