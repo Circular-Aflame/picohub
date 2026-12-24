@@ -1121,7 +1121,35 @@
       "insert": [
         "// The DD2 display menu's LensDistortionSetting and runtime chromatic",
         "// aberration are independent. Apply before the pair, never between eyes.",
+        "// Screen-relative lens ghosts make bright lights move with the VR view.",
+        "// Apply only to in-world VR. The render config can override the ini.",
+        "static void VrLensFlare39(bool vr) {",
+        "    static void* getConfig=tdb::FindMethod(\"via.render.Renderer\",\"get_RenderConfig\",true);",
+        "    static void* getEnabled=tdb::FindMethod(\"via.render.RenderConfig\",\"get_LensFlareEnable\",true);",
+        "    static void* setEnabled=tdb::FindMethod(\"via.render.RenderConfig\",\"set_LensFlareEnable\",true);",
+        "    static void* changed=nullptr;",
+        "    static ULONGLONG nextCheck=0;",
+        "    const auto now=GetTickCount64();",
+        "    if(!getConfig || !getEnabled || !setEnabled || (!vr && !changed) || (vr && now<nextCheck))return;",
+        "    nextCheck=vr?now+250:0;",
+        "    void* renderer=tdb::NativeSingleton(\"via.render.Renderer\");",
+        "    void* config=renderer?tdb::Call<void*>(getConfig,renderer):nullptr;",
+        "    if(!config || !scan::Readable(config,0x10))return;",
+        "    if(config!=changed)changed=nullptr;",
+        "    const bool enabled=tdb::Call<bool>(getEnabled,config);",
+        "    if(vr && enabled){",
+        "        tdb::Call<void*>(setEnabled,config,false);",
+        "        if(!tdb::Call<bool>(getEnabled,config)){",
+        "            changed=config;",
+        "            LOG_ONCE(\"Clarity39: VR lens flare true -> false verified\");",
+        "        }",
+        "    }else if(!vr && changed){",
+        "        if(!enabled)tdb::Call<void*>(setEnabled,config,true);",
+        "        changed=nullptr;",
+        "    }",
+        "}",
         "void StereoLens37(bool vr) {",
+        "    VrLensFlare39(vr);",
         "    static void* getRC=tdb::FindMethod(\"via.render.Renderer\",\"get_RenderConfig\",true);",
         "    static void* getCA=tdb::FindMethod(\"via.render.RenderConfig\",\"get_ChromaticAberration\",true);",
         "    static void* setCA=tdb::FindMethod(\"via.render.RenderConfig\",\"set_ChromaticAberration\",true);",
@@ -2493,9 +2521,10 @@
     },
     {
       "at": 273,
-      "remove": 0,
+      "remove": 1,
       "insert": [
-        "    float3 raw = col.rgb;"
+        "    float3 raw = col.rgb;",
+        "    if (c0.x > 0.0) col.rgb = lerp(col.rgb,Fxaa(u),c0.x);"
       ]
     },
     {
@@ -2629,7 +2658,7 @@
         "    float3 original=Fetch(uv).rgb;",
         "    float d=RawDepth(EyeDepth,uv);",
         "    if(ClearSky(uv,d))return float4(Out(original),1);",
-        "    float3 color=c0.x>0.5?Fxaa(uv):original;",
+        "    float3 color=c0.x>0.0?lerp(original,Fxaa(uv),c0.x):original;",
         "    if(p1.y>0){",
         "        float2 t=p2.zw;",
         "        float3 b=(Fetch(uv+float2(t.x,0)).rgb+Fetch(uv-float2(t.x,0)).rgb+",
@@ -2946,9 +2975,12 @@
       ]
     },
     {
-      "at": 1002,
-      "remove": 0,
+      "at": 1001,
+      "remove": 1,
       "insert": [
+        "                    // DLSS already resolves subpixel detail. Retain part of the edge filter on the stereo path.",
+        "                    const float fxaaStrength = eyes && src->rec.mode==MODE_STEREO ? 0.5f : 1.f;",
+        "                    k.c[0][0] = g_set.fxaa ? fxaaStrength : 0.f;",
         "                    k.c[0][1] = layoutEdit.values.clear && g_set.vrMode==MODE_AER && !guide.menu &&",
         "                                k.p1[3]<1.5f ? float(layoutEdit.values.clear) : 0.f;",
         "                    if(e==0){",
@@ -3148,6 +3180,15 @@
         "                logged = true;",
         "            }",
         "        }",
+        "    }",
+        "    // Opt-in application swapchain size. The streaming encoder still controls",
+        "    // its own independent resolution.",
+        "    static const bool request4K=GetFileAttributesW((g_modDir+L\"\\\\eye-4k.txt\").c_str())!=INVALID_FILE_ATTRIBUTES;",
+        "    if(request4K && g_maxW>=4096 && g_maxH>=4096){",
+        "        g_recW=g_recH=4096;",
+        "        LOG_ONCE(\"Sharp4K: 4096 x 4096 per-eye OpenXR swapchains requested\");",
+        "    }else if(request4K){",
+        "        LOG_ONCE(\"Sharp4K: OpenXR runtime size cap; using advertised eye size\");",
         "    }"
       ]
     },

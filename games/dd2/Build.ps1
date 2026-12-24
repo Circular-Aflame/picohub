@@ -73,7 +73,7 @@ try{
     if($LASTEXITCODE){throw 'Strip failed'}
     $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Work\dxgi.dll"))
     if(!$text.Contains('MenuAlign: installed')){throw 'Missing menu selection fix'}
-    foreach($marker in 'PICO startup:','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Landscape38: paired late terrain preparation','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
+    foreach($marker in 'PICO startup:','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Landscape38: paired late terrain preparation','Clarity39: VR lens flare','Sharp4K: 4096 x 4096','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
     if($text.Contains('PRIVATE BENCH') -or $text.Contains('LabClone28') -or $text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}

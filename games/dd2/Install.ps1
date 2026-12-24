@@ -48,7 +48,7 @@ $ini=[IO.File]::ReadAllText("$Game\config.ini")
 $graphics=@{
  MotionBlurEnable='OFF';DepthOfFieldEnable='OFF';FilmGrainEnable='OFF';LensFlareEnable='OFF';LensDistortionSetting='OFF'
  RayTracingEnable='OFF';DLSS_FrameGeneration='None';FSR3_FrameGeneraion='OFF';VSync='OFF';SSREnable='OFF'
- BloomEnable='OFF';TextureQuality='High';MeshQuality='STANDARD';ShadowQuality='High';GrassDensity='Middle'
+ BloomEnable='OFF';TextureQuality='High';MeshQuality='HIGHEST';ShadowQuality='High';GrassDensity='High';FoliageQuality='High'
  FrameRate='Variable';AntiAliasing='TAA';DLSS='MaxPerformance';FSR3='None';EnableSwingWindSetting='ON'
  DynamicResolution='OFF';UpscalingAlgorithm='DLSS';UpscalingQuality='MaxPerformance';UpscalingSharpness='4'
 }
@@ -58,14 +58,14 @@ foreach($k in $graphics.Keys){
 }
 [IO.File]::WriteAllText("$vr\config.ini",$ini)
 @{game=$Game;save=$Save;runtime=$Runtime;vrHash=(Get-FileHash "$vr\dxgi.dll").Hash}|ConvertTo-Json|Set-Content "$stage\install.json"
-Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickVR.cmd" $stage
+Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickVR.cmd","$PSScriptRoot\QuickVR-4K.cmd" $stage
 foreach($mode in 'Play','Check','Restore','SelfTest','VerifyInstall'){
  $name=if($mode -eq 'Play'){'PlayVR'}else{$mode}
  '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$name.cmd" -Encoding ascii
 }
 & "$PSScriptRoot\appearance\Install.ps1" -Target $stage -Auto
 & "$stage\Profile.ps1" -Mode Check
-& "$stage\Profile.ps1" -Mode SelfTest
+& "$stage\Profile.ps1" -Mode SelfTest -Stereo
 if(Test-Path -LiteralPath $Target){throw 'Destination already exists'}
 [IO.Directory]::Move($stage,$Target)
 Write-Host "入口 $Target\QuickVR.cmd   $Target\Appearance.cmd"

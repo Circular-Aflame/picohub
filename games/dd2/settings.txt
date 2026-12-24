@@ -1,4 +1,4 @@
-vr_mode = reconstruct
+vr_mode = stereo
 recon_view = wide
 recon_same_size = false
 recon_eye_cover = 0.50

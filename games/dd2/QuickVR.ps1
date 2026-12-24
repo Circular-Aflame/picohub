@@ -1,4 +1,4 @@
-param([switch]$Inspect,[switch]$Preview)
+param([switch]$Inspect,[switch]$Preview,[switch]$Eye4K)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
 $root=$PSScriptRoot
@@ -46,7 +46,8 @@ if(!$Preview){
     if(!(Get-Process DD2gether -ErrorAction SilentlyContinue)){
         $script=Join-Path $root 'Profile.ps1'
         if(!(Test-Path "$root\Launcher\DD2gether.exe")){throw '请从完整安装目录启动'}
-        $guard=Start-Process pwsh.exe -WindowStyle Hidden -WorkingDirectory $root -ArgumentList ('-NoProfile -File "'+$script+'" -Mode Play -VR') -PassThru
+        $quality=if($Eye4K){" -Eye4K"}else{""}
+        $guard=Start-Process pwsh.exe -WindowStyle Hidden -WorkingDirectory $root -ArgumentList ('-NoProfile -File "'+$script+'" -Mode Play -VR -Stereo'+$quality) -PassThru
         for($i=0;$i -lt 160;$i++){
             if($guard.HasExited){throw '联机环境未就绪，请用 PlayVR.cmd 查看检查结果'}
             try{$items=Read-Controls;if('Save Management' -in $items.Current.Name){break}}catch{}
@@ -54,7 +55,9 @@ if(!$Preview){
         }
     }
     if(!(Test-Path "$root\Hold\state.json")){throw '未找到本次环境备份'}
-    if((Get-Content "$root\Hold\state.json" -Raw|ConvertFrom-Json).inVR -ne $true){throw '当前不是联机 VR 环境'}
+    $state=Get-Content "$root\Hold\state.json" -Raw|ConvertFrom-Json
+    if($state.inVR -ne $true){throw '当前不是联机 VR 环境'}
+    if([bool]$state.eye4K -ne [bool]$Eye4K){throw '请先关闭当前联机启动器，再切换画质入口。'}
     Select-Control (Read-Controls) TabItem 'Save Management'
     Select-Control (Read-Controls) TabItem 'Character Profiles & backups'
     $names=@(Get-CharacterNames (Read-Controls))
