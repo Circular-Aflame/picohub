@@ -58,7 +58,7 @@ foreach($k in $graphics.Keys){
 }
 [IO.File]::WriteAllText("$vr\config.ini",$ini)
 @{game=$Game;save=$Save;runtime=$Runtime;vrHash=(Get-FileHash "$vr\dxgi.dll").Hash}|ConvertTo-Json|Set-Content "$stage\install.json"
-Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md" $stage
+Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickVR.cmd" $stage
 foreach($mode in 'Play','Check','Restore','SelfTest','VerifyInstall'){
  $name=if($mode -eq 'Play'){'PlayVR'}else{$mode}
  '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$name.cmd" -Encoding ascii

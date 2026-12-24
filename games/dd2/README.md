@@ -1,5 +1,16 @@
 # 龙之信条 2 · 两人联机 VR
 
+## 简版入口 QuickVR.cmd
+
+适用于 Windows、PowerShell 7 和 DD2gether Alpha 0.33.8 英文界面。新装后双击安装目录的 **QuickVR.cmd**。已有完整联机 VR 安装时，只需将 [QuickVR.cmd](QuickVR.cmd) 和 [QuickVR.ps1](QuickVR.ps1) 放到已有 Profile.ps1 旁。不必重装或导入已有角色。
+
+- **继续角色 · 单人** 用 DD2gether 已有角色推进个人进度。进游戏后选「继续」。还没有主随从时先走这条路。
+- **联机 · 建房或加入** 打开原版大厅。确认自己的角色，房主选择原战役，好友输入房间码。只有列表中的角色会被预选，仍需在大厅复核。不会自动建房或同步好友存档。
+- **存档管理** 回到 DD2gether，首次创建、导入、备份或恢复都在这里。选中重名角色或无法识别页面时请用原启动器。
+
+入口只记住本机的角色名，保存在 QuickVR.local.json。它通过 Windows 辅助功能调用原启动器，沿用其存档切换、联机服务及原 Profile.ps1 的备份和恢复。退出游戏后关闭 DD2gether 才会结束该环境。简版入口不更新渲染 DLL。原入口 PlayVR.cmd 保留。
+切换到完整入口时请参考以下说明。
+
 **主分支 · Joint v8 + Optics 12**　联机使用 DD2gether Alpha 0.33.8，VR 使用 DD2VR beta70 及本项目的增量修改。已安装的玩家只需打开 **PlayVR.cmd**，它会自动备份、切换环境并启动独立的 DD2gether 窗口。请保留脚本窗口，别从 Steam 另开一次游戏，也别点 Fix all 或禁用所有模组。
 
 ## 固定镜头与轮廓修正
