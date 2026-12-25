@@ -1,0 +1,273 @@
+{
+  "xr.cpp": [
+    {
+      "at": 216,
+      "remove": 0,
+      "insert": [
+        "struct StableProjection {",
+        " uint64_t copy[2]{};",
+        " unsigned epoch=0;",
+        " bool valid=false;",
+        " unsigned hits=0;",
+        "} stable42;",
+        ""
+      ]
+    },
+    {
+      "at": 222,
+      "remove": 0,
+      "insert": [
+        ""
+      ]
+    },
+    {
+      "at": 345,
+      "remove": 11,
+      "insert": [
+        "// With the shared stereo frustum all submitted texel centers are inside.",
+        "// Only filter taps can overshoot, so use the existing clamp sampler.",
+        "float4 Fetch(float2 u) { return T.SampleLevel(S,u,0); }// HDR10 input (the game outputs PQ / BT.2020 when Windows HDR is on): to linear BT.709, 200 nits = 1.0, soft shoulder"
+      ]
+    },
+    {
+      "at": 478,
+      "remove": 0,
+      "insert": [
+        "    // Limits in the OTHER eye. Fade inside the full-rate guard before any coarse tile.",
+        "    float distanceToBorder=min(other.x-(1-uvRect.z), (1-uvRect.x)-other.x);",
+        "    float support=smoothstep(-0.022,-0.006,distanceToBorder);",
+        "    if(support<=0)return 0;"
+      ]
+    },
+    {
+      "at": 503,
+      "remove": 1,
+      "insert": [
+        "    return clamp(shade*gain,-0.06,0.06)*protect*support;"
+      ]
+    },
+    {
+      "at": 668,
+      "remove": 1,
+      "insert": [
+        "    stable42={}; g_submittedCapture=true;"
+      ]
+    },
+    {
+      "at": 936,
+      "remove": 1,
+      "insert": [
+        "    StableProjection candidate42{}; bool repeat42=false; bool waitingForHoloPair=false;"
+      ]
+    },
+    {
+      "at": 958,
+      "remove": 1,
+      "insert": [
+        "        // Never reuse a composition across a new eye, layout, cut, panel, capture or swapchain.",
+        "        if(!waitingForHoloPair && strictPair && lastPvOk && stable42.valid &&",
+        "           s[0] && s[1] && s[0]->copyValue==stable42.copy[0] && s[1]->copyValue==stable42.copy[1] &&",
+        "           s[0]->rec.epoch==stable42.epoch && s[1]->rec.epoch==stable42.epoch &&",
+        "           (!s[2] || s[2]->rec.epoch<stable42.epoch || (s[2]->rec.epoch==stable42.epoch && newestEye>newestC)) &&",
+        "           (!s[3] || !HudLayerOn()) && !panel::IsOpen() && !burst.active &&",
+        "           !InterlockedCompareExchange(&layout::capture,0,0) && !g_set.cameraExtrapolation &&",
+        "           lastPv[0].subImage.swapchain==g_eye[0].sc && lastPv[1].subImage.swapchain==g_eye[1].sc &&",
+        "           layout::read().selected<0 && layout::message().kind==layout::Hint::None){",
+        "            repeat42=true;",
+        "            comp::NoteShown(0);comp::NoteShown(1);",
+        "            if(++stable42.hits%225==1)LOGI(\"Space42 unchanged projections reused %u\",stable42.hits);",
+        "        }",
+        "        if(waitingForHoloPair || repeat42) {"
+      ]
+    },
+    {
+      "at": 1292,
+      "remove": 0,
+      "insert": [
+        "        if(validEyes && !hudShow && !panelOk && !burst.active && !grabbed &&",
+        "           !guide.menu && layoutEdit.selected<0 && guide.note.kind==layout::Hint::None &&",
+        "           strictPair && !g_set.cameraExtrapolation && s[0]->copyValue && s[1]->copyValue){",
+        "            candidate42={{s[0]->copyValue,s[1]->copyValue},s[0]->rec.epoch,true,stable42.hits};",
+        "        }"
+      ]
+    },
+    {
+      "at": 1301,
+      "remove": 1,
+      "insert": [
+        "    else if (fs.shouldRender && havePose && (!gpuFree || waitingForHoloPair || repeat42) && lastPvOk && lastPv[0].subImage.swapchain == g_eye[0].sc && lastPv[1].subImage.swapchain == g_eye[1].sc) {   // the GPU is behind: the last frame again (see above)"
+      ]
+    },
+    {
+      "at": 1310,
+      "remove": 0,
+      "insert": [
+        "    if(er!=XR_SUCCESS || !layerCount || waitingForHoloPair || !gpuFree)stable42.valid=false;",
+        "    else if(!repeat42){candidate42.hits=stable42.hits;stable42=candidate42;}"
+      ]
+    }
+  ],
+  "vrs.cpp": [
+    {
+      "at": 0,
+      "remove": 3,
+      "insert": [
+        "// Space Pro crop-only VRS. Experimental build, activated by foveated = low."
+      ]
+    },
+    {
+      "at": 31,
+      "remove": 4,
+      "insert": []
+    },
+    {
+      "at": 36,
+      "remove": 12,
+      "insert": []
+    },
+    {
+      "at": 59,
+      "remove": 6,
+      "insert": [
+        "",
+        "// PICO Space Pro. Never touch the geometry, depth, viewport, cull box,",
+        "// masks in the opposite eye or main camera. Keep paired immutable maps alive.",
+        "#include \"Space42Mask.h\"",
+        "Pending pairMap[2]{};",
+        "volatile LONG ready=0, binds[2]{};",
+        "bool upload(unsigned W,unsigned H,int eye) {",
+        "    unsigned tw=(W+g_tile-1)/g_tile, th=(H+g_tile-1)/g_tile;",
+        "    unsigned pitch=(tw+255)&~255u;",
+        "    std::vector<uint8_t> data((size_t)pitch*th,0);",
+        "    unsigned coarse=0;",
+        "    for(unsigned x=0;x<tw;x++){",
+        "        if(!space42::hidden(W,g_tile,x,eye))continue;",
+        "        coarse+=std::min(g_tile,W-x*g_tile);",
+        "        for(unsigned y=0;y<th;y++)data[(size_t)y*pitch+x]=kRate2x2;"
+      ]
+    },
+    {
+      "at": 66,
+      "remove": 37,
+      "insert": [
+        "    if(!coarse)return false;"
+      ]
+    },
+    {
+      "at": 115,
+      "remove": 1,
+      "insert": [
+        "    void* m = nullptr; if(FAILED(up->Map(0,nullptr,&m))||!m){up->Release();img->Release();return false;} memcpy(m, data.data(), data.size()); up->Unmap(0, nullptr);"
+      ]
+    },
+    {
+      "at": 129,
+      "remove": 1,
+      "insert": [
+        "        if(FAILED(l->Close())){l->Release();a->Release();fence->Release();up->Release();img->Release();return false;}"
+      ]
+    },
+    {
+      "at": 132,
+      "remove": 1,
+      "insert": [
+        "        if(FAILED(g_gameQueue->Signal(fence,1)))return false;"
+      ]
+    },
+    {
+      "at": 135,
+      "remove": 7,
+      "insert": [
+        "",
+        "    pairMap[eye]={img,up,a,l,fence,W,H,1,false};",
+        "    LOGI(\"Space42 VRS eye %d scene %ux%u coarse strip %u guard >=64\",eye,W,H,coarse);"
+      ]
+    },
+    {
+      "at": 144,
+      "remove": 17,
+      "insert": [
+        "bool spaceFov(){",
+        " xr::Pose p[2];xr::Fov f[2];",
+        " if(!xr::LatestPoses(p,f,nullptr))return false;",
+        " for(int i=0;i<2;i++){",
+        "   if(!(fabsf(f[i].left+(i?.741740525f:.916273415f))<.00005f &&",
+        "        fabsf(f[i].right-(i?.916273415f:.741740525f))<.00005f &&",
+        "        fabsf(f[i].up-.752371311f)<.00005f && fabsf(f[i].down+.752371311f)<.00005f))return false;",
+        " }",
+        " return true;"
+      ]
+    },
+    {
+      "at": 162,
+      "remove": 11,
+      "insert": [
+        "} // anonymous namespace",
+        "void Update(){",
+        " unsigned w,h,tw,th,aw,ah;",
+        " bool use=g_set.foveated==1 && g_set.cullMargin==1.f && g_set.vrMode==MODE_STEREO && !g_set.swapEyes &&",
+        "    fabsf(g_set.aerAlignH)<.00001f && fabsf(g_set.aerAlignV)<.00001f &&",
+        "    g_device && xr::Ready() && VrStableMs()>5000 && !GraphicsChanging() && Supported() &&",
+        "    SceneRenderSize(&w,&h) && w>1600 && h>1400 && spaceFov();",
+        " if(use){",
+        "   VrTargetSize(&tw,&th);VrEyeSize(&aw,&ah);",
+        "   use=UpscalerActive() && tw==aw && th==ah && abs(int(3*w)-int(2*aw))<=6 && abs(int(3*h)-int(2*ah))<=6 && fabsf(float(w)/h-1.17431f)<.003f;",
+        " }",
+        " if(!use){InterlockedExchange(&ready,0);return;}",
+        " static bool tried=false;",
+        " if(!tried){",
+        "   tried=true;",
+        "   if(!upload(w,h,0) || !upload(w,h,1))return;",
+        " }",
+        " for(auto& m:pairMap){",
+        "   if(!m.img || m.W!=w || m.H!=h || m.fence->GetCompletedValue()!=1){InterlockedExchange(&ready,0);return;}",
+        "   if(m.up){m.up->Release();m.l->Release();m.a->Release();m.up=nullptr;}",
+        " }",
+        " if(!InterlockedExchange(&ready,1)) LOGI(\"Space42 VRS active both eyes\");",
+        "}",
+        "void OnBind(ID3D12GraphicsCommandList* list,bool eyeSize3D,int* state,unsigned w,unsigned h){",
+        " ID3D12Resource* img=nullptr;",
+        " int e=-1;",
+        " if(eyeSize3D && g_set.foveated==1 && InterlockedCompareExchange(&ready,0,0) && VrStableMs()>5000 && !GraphicsChanging()){",
+        "    auto pass=VrTwinPass();",
+        "    if(pass.valid()){",
+        "        e=pass.eye;auto& m=pairMap[e];",
+        "        if(m.W==w && m.H==h && pass.same(VrTwinPass()))img=m.img;",
+        "    }",
+        " }",
+        " bool want=img!=nullptr;"
+      ]
+    },
+    {
+      "at": 185,
+      "remove": 1,
+      "insert": [
+        "        *state = 1; InterlockedIncrement(&c_applied);InterlockedIncrement(&binds[e]);"
+      ]
+    },
+    {
+      "at": 192,
+      "remove": 2,
+      "insert": [
+        "",
+        "long Applied(){",
+        " long l=InterlockedExchange(&binds[0],0),r=InterlockedExchange(&binds[1],0);",
+        " if(l||r)LOGI(\"Space42 VRS geometry binds L %ld R %ld\",l,r);",
+        " return InterlockedExchange(&c_applied,0);",
+        "}",
+        "} // namespace"
+      ]
+    }
+  ],
+  "settings.cpp": [
+    {
+      "at": 67,
+      "remove": 4,
+      "insert": [
+        "    C(\"foveated\", \"View\", \"Performance\", \"Space Pro crop-only shading\",",
+        "      \"Experimental. Low applies 2x2 shading only beyond each cropped view on the measured Space Pro optics. Off disables it.\",",
+        "      &s.foveated, { \"off\", \"low\" });"
+      ]
+    }
+  ]
+}

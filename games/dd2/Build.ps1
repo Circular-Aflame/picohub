@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-param([Parameter(Mandatory)][string]$Work,[Parameter(Mandatory)][string]$Cache,[Parameter(Mandatory)][string]$Toolchain)
+param([Parameter(Mandatory)][string]$Work,[Parameter(Mandatory)][string]$Cache,[Parameter(Mandatory)][string]$Toolchain,[switch]$Space42)
 $ErrorActionPreference='Stop'
 function Expand-Verified($Name,$Url,$Hash,$Subdir){
     $path=Join-Path $Cache $Name
@@ -28,7 +28,13 @@ $src="$Work\source\DD2VR-1.0.0-beta70-source\src"
 $mh=(Get-ChildItem "$Work\mh" -Directory).FullName
 $xr=(Get-ChildItem "$Work\xr" -Directory).FullName
 $im="$src\..\third_party\imgui_full"
-$changes=Get-Content -LiteralPath "$PSScriptRoot\overlay\changes.json" -Raw|ConvertFrom-Json -AsHashtable
+$sets=@('changes.json')
+if($Space42){
+    $sets+='space42.json'
+    Copy-Item "$PSScriptRoot\overlay\Space42Mask.h" $src
+}
+foreach($set in $sets){
+$changes=Get-Content -LiteralPath "$PSScriptRoot\overlay\$set" -Raw|ConvertFrom-Json -AsHashtable
 foreach($file in $changes.Keys){
     $rows=[Collections.Generic.List[string]]::new([string[]][IO.File]::ReadAllLines("$src\$file"))
     $edits=$changes[$file]
@@ -36,6 +42,7 @@ foreach($file in $changes.Keys){
         $op=$edits[$i];$rows.RemoveRange($op.at,$op.remove);$rows.InsertRange($op.at,[string[]]$op.insert)
     }
     [IO.File]::WriteAllLines("$src\$file",$rows)
+}
 }
 foreach($file in 'Cadence.h','Cinema.h','DepthIdentity.h','Edit.h','eyegrab.cpp','Glyphs.h','Guide.h','Hold.h','Layout.h','PicoStart.h','StereoStreamline.cpp','StereoStreamline.h','Twin.h','ViewPolicy.h','CaptureSequence.h','CutRetry.h','HudOcclusion.h','LightingScope.h','PicoRightPad.h','StableVP.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
 Copy-Item "$PSScriptRoot\overlay\streamline" $src -Recurse
@@ -76,5 +83,7 @@ try{
     foreach($marker in 'Stereo41: same-frame stereo only','PICO startup:','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Landscape38: paired late terrain preparation','Clarity39: VR lens flare','Sharp4K: 4096 x 4096','Combat40: lock ring on the world target','Combat40: subtitle glyph shadow enabled','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
+    if($text.Contains('Space42 PICO FOV') -or $text.Contains('Space42 us ') -or $text.Contains('Space42Views')){throw 'Simulator instrumentation rejected'}
+    if($Space42 -and (!$text.Contains('Space42 VRS active both eyes') -or !$text.Contains('Space42 unchanged projections'))){throw 'Missing experiment'}
     if($text.Contains('PRIVATE BENCH') -or $text.Contains('LabClone28') -or $text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}
 }finally{Pop-Location;$env:PATH=$oldPath}
