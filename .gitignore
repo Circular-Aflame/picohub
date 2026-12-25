@@ -13,6 +13,7 @@
 *.dll
 *.exe
 *.zip
+!/tools/pico-rest/PicoRest.zip
 *.apk
 *.o
 *.pdb
