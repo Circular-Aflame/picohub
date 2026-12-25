@@ -57,12 +57,13 @@ int main(){
  {
   static int requests=0;e.requestExit=[](){requests++;return true;};
   auto holdA=[&](int count){for(int i=0;i<count;i++)key(XINPUT_GAMEPAD_A,50);};
-  toggle();assert(read().values.clear==2);
-  tap(XINPUT_GAMEPAD_BACK);assert(!read().values.clear);tap(XINPUT_GAMEPAD_B);
-  assert(read().values.clear);
-  toggle();tap(XINPUT_GAMEPAD_BACK);tap(XINPUT_GAMEPAD_A);assert(!load().clear);
-  toggle();tap(XINPUT_GAMEPAD_BACK);tap(XINPUT_GAMEPAD_A);assert(load().clear);
+  toggle();assert(read().values.clear==1);
+  tap(XINPUT_GAMEPAD_RIGHT_THUMB);assert(read().values.clear==1);
+  tap(XINPUT_GAMEPAD_BACK);assert(read().values.clear==2);tap(XINPUT_GAMEPAD_B);
+  assert(read().values.clear==1);
   toggle();tap(XINPUT_GAMEPAD_BACK);tap(XINPUT_GAMEPAD_A);assert(load().clear==2);
+  toggle();tap(XINPUT_GAMEPAD_BACK);tap(XINPUT_GAMEPAD_A);assert(!load().clear);
+  toggle();tap(XINPUT_GAMEPAD_BACK);tap(XINPUT_GAMEPAD_A);assert(load().clear==1);
   toggle();key(XINPUT_GAMEPAD_START);
   holdA(30);assert(!requests && read().confirmExit);
   key(0);holdA(12);assert(read().holdPct>0);key(0);assert(!read().holdPct);

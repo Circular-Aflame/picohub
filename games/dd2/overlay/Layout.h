@@ -7,6 +7,7 @@
 #include "vrmath.h"
 namespace layout {
 enum Id { Camera, Map, Skills, Orders, Other, Pawn, Enemy, Dialogue, Interact, Count };
+constexpr int TargetRing=-4;
 inline const char* label(int id){
     static const char* names[]={"Camera","Minimap","Skills","Orders","HP / HUD","Pawn tags","Enemy HP","Dialogue","Interact"};
     return names[id];
@@ -55,7 +56,7 @@ struct Profile {
         {0,.50895f,0,.68f},{.10718f,.51434f,0,.80f},{.09958f,-.01225f,3.2f,1.f},{0,-.25f,3.2f,1.05f}};
     float tilt=0.f;
     bool centered=false;
-    int clear=2;
+    int clear=1;
     float cinema=0; // zero inherits the DD2VR screen setting
     float distance(float fallback)const{return cinema>0?cinema:fallback;}
 };

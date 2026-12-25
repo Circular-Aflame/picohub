@@ -62,7 +62,7 @@ struct Mapper {
         }
         if(editing && s.click && !shifted && !s.a && !s.b && !triggerNeutral &&
             s.trigger>.8f && std::hypot(s.x,s.y)<.22f){
-            g.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;clickUsed=true;
+            clickUsed=true; // consume old mode chord without opening the exit prompt
         }
         if(editing && !s.click && prevClick){
             if(!clickUsed)g.wButtons|=XINPUT_GAMEPAD_START;

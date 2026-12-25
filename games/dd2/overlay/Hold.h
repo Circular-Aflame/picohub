@@ -21,6 +21,8 @@ struct Observation {
     layout::Item camera=layout::Profile{}.row[0];
     float tilt=0;
     bool centered=false,zoomCut=false,recallDown=false;
+    bool recallCut=false,behindActor=false;
+    float actorYaw=NAN;
     Vec3 root{}, native{}, lastBack{}, turnFrom{};
     // Calibrate the level rig once. Never integrate drift from the game's follow camera.
     bool rigValid=false, releaseCut=false, refresh=false;
@@ -29,7 +31,8 @@ struct Observation {
     double lastPush=0, lastTurn=0, previousTime=0, frameTime=0;
     // Decide before the FrameRecord is published. A single discontinuity
     // covers both axes so the AER compositor can wait for a matching pair.
-    bool begin(bool available,int sticks,double now,bool found,Vec3 origin,int ground=-1) {
+    bool begin(bool available,int sticks,double now,bool found,Vec3 origin,int ground=-1,
+               float heading=NAN,bool recenter=false) {
         if(!available){
             bool release=held || turnHeld || airborne;
             *this=Observation{};
@@ -42,15 +45,18 @@ struct Observation {
         zoomCut=valid && !held && !airborne && !turnHeld &&
             (fabsf(camera.z-next.z)>.0001f || fabsf(camera.x-next.x)>.0001f || fabsf(camera.y-next.y)>.0001f || centered!=config.values.centered ||
              fabsf(tilt-config.values.tilt)>.0001f);
+        if(fabsf(camera.x-next.x)>.0001f || centered!=config.values.centered)behindActor=false;
         camera=next;tilt=config.values.tilt;centered=config.values.centered;
         stepCut=false;
         if(!found)located=false;
         hasRoot=found;
         root=origin;
+        actorYaw=heading;
         frameTime=now;
         turnCut=false;
         const bool down=sticks&1, right=sticks&2;
-        const bool recall=(sticks&8) && !recallDown;
+        const bool recall=recenter || ((sticks&8) && !recallDown);
+        recallCut=false;
         recallDown=(sticks&8)!=0;
         // Use the actor's ground contact, not the jump button. A tap in a
         // menu or a remapped button must never freeze the scene.
@@ -94,6 +100,11 @@ struct Observation {
             lastTurn=now;
             if(!turnHeld && valid){ turnFrom=lastBack; turnHeld=true; }
         }
+        if(recall && valid && found && !layout::open()){
+            turnHeld=false;turnReady=!right;
+            pinned=false;repin=guarded;rigRoot=startRoot=root;
+            located=true;lastStep=now;recallCut=true;return true;
+        }
         if(turnHeld){
             if(right || now-lastTurn<.075 || (turning && now-lastTurn<.225)) return false;
             // If walking stopped at the same time, merge both releases.
@@ -106,10 +117,6 @@ struct Observation {
                 startRoot=root;located=found;lastStep=now;
             }
             return true;
-        }
-        if(recall && valid && found && !layout::open()){
-            pinned=false;repin=guarded;rigRoot=startRoot=root;
-            located=true;lastStep=now;stepCut=true;return true;
         }
         if(guarded || wasGuarded)return false;
         if(pinned && found && Len(root-Col(stable,3))>camera.size+12.f)pinned=false;
@@ -154,7 +161,7 @@ struct Observation {
             z+=steep*std::max(0.f,goal-arm-z);
         }
         Vec3 right=Col(base,0);
-        float side=centered?-Dot(delta,right):camera.x;
+        float side=behindActor?0.f:centered?-Dot(delta,right):camera.x;
         Vec3 shift=right*side+Vec3{0,y,0}+back*(z-pull);
         Vec3 eye=p+shift*weight;
         SetCol(base,3,eye,1.f);
@@ -208,14 +215,21 @@ struct Observation {
             float a=atan2f(lastBack.x,lastBack.z)-atan2f(turnFrom.x,turnFrom.z)
                     +atan2f(rigBack.x,rigBack.z);
             rigBack={sinf(a),0,cosf(a)};
+            behindActor=false;
+        }
+        // Actor facing is sampled with the root. Rotate both the arm and the
+        // camera on a reset; don't chase changes to facing between cuts.
+        if((refresh || recallCut || stepCut || releaseCut) && std::isfinite(actorYaw)){
+            rigBack={-sinf(actorYaw),0,-cosf(actorYaw)};
+            behindActor=true;
         }
         if((turnCut || stepCut || releaseCut || zoomCut) && !guarded)rigRoot=root;
-        if(refresh || turnCut || stepCut || releaseCut || zoomCut){
+        if(refresh || turnCut || recallCut || stepCut || releaseCut || zoomCut){
             refresh=false;
             Vec3 up{0,1,0},right=Cross(up,rigBack);
             base=Identity();
             SetCol(base,0,right,0.f);SetCol(base,2,rigBack,0.f);
-            SetCol(base,3,rigRoot+right*rigArm.x+up*rigArm.y+rigBack*rigArm.z,1.f);
+            SetCol(base,3,rigRoot+right*(behindActor?0.f:rigArm.x)+up*rigArm.y+rigBack*rigArm.z,1.f);
             Vec3 current=root;
             root=rigRoot;
             limitPullback(base);

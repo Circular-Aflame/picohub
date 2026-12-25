@@ -585,9 +585,7 @@
     {
       "at": 168,
       "remove": 1,
-      "insert": [
-        "void HkMode() { g_set.vrMode = g_set.vrMode==MODE_RECON ? MODE_STEREO : MODE_RECON; LOGI(\"hotkey: stereo method %s\", kModeNames[g_set.vrMode]); }"
-      ]
+      "insert": []
     },
     {
       "at": 181,
@@ -611,8 +609,14 @@
       "remove": 0,
       "insert": [
         "    layout::Editor editor;",
-        "    editor.requestExit=RequestGameExit;",
-        "    editor.switchRender=HkMode;"
+        "    editor.requestExit=RequestGameExit;"
+      ]
+    },
+    {
+      "at": 186,
+      "remove": 1,
+      "insert": [
+        "             { &s.hkSwapEyes, HkSwap }, { &s.hkWorldUp, HkWorldUp }, { &s.hkWorldDown, HkWorldDown },"
       ]
     },
     {
@@ -1048,7 +1052,7 @@
     },
     {
       "at": 356,
-      "remove": 0,
+      "remove": 2,
       "insert": [
         "int GroundContact(){",
         "    static void* get=tdb::FindMethod(\"app.Character\",\"get_IsGround\",true);",
@@ -1056,10 +1060,28 @@
         "    if(!get || !ch) return -1;",
         "    return tdb::Call<bool>(get,ch)?1:0;",
         "}",
-        "bool PlayerOrigin(Vec3* p) {",
-        "    return GetTransformPosition(ArisenTransform(),p) &&",
-        "           std::isfinite(p->x) && std::isfinite(p->y) && std::isfinite(p->z);",
-        "}"
+        "static bool TransformYaw(void* tr,float* yaw) {",
+        "    Quat q;"
+      ]
+    },
+    {
+      "at": 360,
+      "remove": 0,
+      "insert": [
+        "    if(!(fx*fx+fz*fz>.0001f) || !std::isfinite(fx) || !std::isfinite(fz))return false;"
+      ]
+    },
+    {
+      "at": 362,
+      "remove": 0,
+      "insert": [
+        "bool PlayerOrigin(Vec3* p,float* yaw) {",
+        "    void* tr=ArisenTransform();",
+        "    if(!GetTransformPosition(tr,p) || !std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z))return false;",
+        "    TransformYaw(tr,yaw);",
+        "    return true;",
+        "}",
+        "bool ArisenYaw(float* yaw) {return TransformYaw(ArisenTransform(),yaw);}"
       ]
     },
     {
@@ -1267,14 +1289,18 @@
       ]
     },
     {
-      "at": 734,
-      "remove": 1,
-      "insert": []
+      "at": 733,
+      "remove": 2,
+      "insert": [
+        "struct HudRestore { bool on; void* view; void* tr; bool overlay, detone, depth; float m[16]; };"
+      ]
     },
     {
-      "at": 750,
-      "remove": 1,
-      "insert": []
+      "at": 749,
+      "remove": 2,
+      "insert": [
+        "struct HudMethods { void *getView, *getType, *setType, *getOverlay, *setOverlay, *getDetone, *setDetone, *getRT, *goName, *screenSize, *getDepth, *setDepth; } H{};"
+      ]
     },
     {
       "at": 824,
@@ -1294,6 +1320,26 @@
         "    p={a.x,a.y,a.z};",
         "    return std::isfinite(a.x) && std::isfinite(a.y);",
         "}",
+        "bool TagPivot(void* panel,const float* canvas,layout::Tag& tag){",
+        "    Vec3 p{};",
+        "    if(!(canvas[0]>=16.f && canvas[1]>=16.f) || !UiPoint(panel,p))return false;",
+        "    // Screen GUI coordinates include letterboxing; world GUI uses the native canvas.",
+        "    tag.u=2.f*p.x/canvas[0]-1.f;",
+        "    tag.v=(1.f-2.f*p.y/canvas[1])*canvas[0]/canvas[1];",
+        "    return fabsf(tag.u)<2.5f && fabsf(tag.v)<2.5f;",
+        "}",
+        "bool DirectRing(const std::string& name){return name==\"ui020801\" || name==\"ui020806\";}",
+        "bool ActorHud(const std::string& name){return name==\"ui022601\" || name==\"ui020601\" || DirectRing(name) || name==\"ui020802\";}",
+        "bool ReadRing(const HudElem& e,const float* canvas,layout::Tag& tag){",
+        "    if(tdb::Version()!=83)return false;",
+        "    const bool older=e.name==\"ui020801\";",
+        "    void* ring=FindComponent(e.tr,older?\"app.ui020801\":\"app.ui020806\");",
+        "    if(!ring || Reference(ring,104,\"via.gui.View\")!=e.view || !scan::Readable(ring,334))return false;",
+        "    if(!Rd<bool>((uintptr_t)ring+(older?333:324)))return false; // IsDraw",
+        "    V4 p=Rd<V4>((uintptr_t)ring+288); // DrawPos, the engine's world-space lock point",
+        "    tag.anchor={p.x,p.y,p.z};",
+        "    return std::isfinite(Len(tag.anchor)) && TagPivot(Reference(ring,older?312:304,\"via.gui.Panel\"),canvas,tag);",
+        "}",
         "bool ReadTag(void* tr,void* view,bool pawn,const float* canvas,layout::Tag& tag){",
         "    static auto pos=tdb::FindMethod(\"app.OverHeadPosCtrl\",\"get_Position\",true);",
         "    if(!pos || tdb::Version()!=83 || canvas[0]<16 || canvas[1]<16)return false;",
@@ -1311,18 +1357,15 @@
         "    Vec3 anchor{mark.x,mark.y,mark.z};",
         "    if(!std::isfinite(Len(anchor)))return false;",
         "    auto panel=Reference(ui,pawn?360:288,\"via.gui.Panel\");",
-        "    Vec3 p{};if(!UiPoint(panel,p))return false;",
-        "    // Screen GUI coordinates include letterboxing in a square eye.",
-        "    // A World GUI draw uses the unboxed 1920x1080 canvas.",
-        "    tag.u=2.f*p.x/canvas[0]-1.f;tag.v=(1.f-2.f*p.y/canvas[1])*canvas[0]/canvas[1];",
+        "    if(!TagPivot(panel,canvas,tag))return false;",
         "    Vec3 joint{};",
-        "    bool head=pawn && JointPos(Reference(ctrl,112,\"via.Joint\"),&joint) && Len(joint-anchor)<1.5f;",
-        "    tag.anchor=head?joint+Vec3{0,.34f,0}:anchor;",
-        "    if(!(fabsf(tag.u)<2.5f && fabsf(tag.v)<2.5f))return false;",
+        "    bool head=JointPos(Reference(ctrl,112,\"via.Joint\"),&joint) && Len(joint-anchor)<1.5f;",
+        "    // Keep the enemy's native head clearance but correct stale horizontal displacement.",
+        "    tag.anchor=head?Vec3{joint.x,joint.y+(pawn?.34f:std::max(.12f,anchor.y-joint.y)),joint.z}:anchor;",
         "    static volatile LONG reports=0;",
         "    if((InterlockedIncrement(&reports)%91)==1 && reports<3000){",
         "        Vec3 b{},n{},j{};",
-        "        UiPoint(Reference(ui,pawn?304:296,\"via.gui.Panel\"),b);",
+        "        Vec3 p{};UiPoint(panel,p);UiPoint(Reference(ui,pawn?304:296,\"via.gui.Panel\"),b);",
         "        if(pawn)UiPoint(Reference(ui,312,\"via.gui.MaterialText\"),n);",
         "        JointPos(Reference(ctrl,112,\"via.Joint\"),&j);",
         "        LOGI(\"Spatial: tag pawn=%d global %.1f %.1f control %.1f %.1f text %.1f %.1f head offset %.2f %.2f %.2f\",",
@@ -1358,7 +1401,7 @@
         "    }",
         "    return false;",
         "}",
-        "bool HudPre(void* element, HudElem& e,HudRestore& t_hud) {"
+        "bool HudPre(void* element, HudElem& e,HudRestore& t_hud,const layout::Tag* magic=nullptr) {"
       ]
     },
     {
@@ -1368,7 +1411,16 @@
         "    int group=-1;",
         "    layout::Tag target{}; bool plate=false;",
         "    layout::Widget widget{};bool hasWidget=false;",
-        "    if(n==\"ui021101\"){",
+        "    if(!g_pausedHint && ActorHud(n)){",
+        "        if(!H.getDepth || !H.setDepth)return false;",
+        "        if(magic){group=layout::TargetRing;target=*magic;plate=true;}",
+        "        else if(DirectRing(n)){group=layout::TargetRing;plate=ReadRing(e,canvas,target);}",
+        "        else if(n!=\"ui020802\"){",
+        "            group=n==\"ui022601\"?layout::Pawn:layout::Enemy;",
+        "            plate=ReadTag(tr,view,group==layout::Pawn,canvas,target);",
+        "        }",
+        "        if(!plate)return false;",
+        "    }else if(n==\"ui021101\"){",
         "        // Subtitle-only canvas. This stays near the viewer in live cutscenes too.",
         "        group=layout::Dialogue;",
         "        widget=layout::Widget{-.165f,-.80f,-.050f};",
@@ -1398,11 +1450,6 @@
         "            if(hit<=4 || (found && hit%300==0 && hit<=3000))",
         "                LOGI(\"Focus: %s measured=%d pivot %.4f %.4f\",n.c_str(),found,widget.u,widget.v);",
         "        }",
-        "        else if(n==\"ui020601\" || n==\"ui022601\"){",
-        "            group=n==\"ui022601\"?layout::Pawn:layout::Enemy;",
-        "            plate=ReadTag(tr,view,group==layout::Pawn,canvas,target);",
-        "            if(!plate)LOG_ONCE(\"Spatial: incomplete anchor, suppressing stale label\");",
-        "        }",
         "        else if(layout::statusHud(n))group=layout::Other;",
         "    }",
         "    // The menu frame and its highlight can use different backing sizes.",
@@ -1414,9 +1461,20 @@
     },
     {
       "at": 841,
-      "remove": 0,
+      "remove": 1,
       "insert": [
-        "    if(n==\"ui030201\" && !layout::titleSeen)InterlockedExchange(&layout::titleSeen,1);"
+        "    if(n==\"ui030201\" && !layout::titleSeen)InterlockedExchange(&layout::titleSeen,1);",
+        "    const bool depth=H.getDepth && H.setDepth;",
+        "    t_hud = { true, view, tr, tdb::Call<bool>(H.getOverlay, view), tdb::Call<bool>(H.getDetone, view),",
+        "              depth && tdb::Call<bool>(H.getDepth,view), {} };"
+      ]
+    },
+    {
+      "at": 844,
+      "remove": 1,
+      "insert": [
+        "    tdb::Call<void*>(H.setOverlay, view, !plate);",
+        "    if(depth)tdb::Call<void*>(H.setDepth,view,plate);  // world markers share the scene depth; subtitles and HUD are overlays"
       ]
     },
     {
@@ -1424,6 +1482,116 @@
       "remove": 1,
       "insert": [
         "void HudPost(HudRestore& t_hud) {"
+      ]
+    },
+    {
+      "at": 857,
+      "remove": 0,
+      "insert": [
+        "    if(H.getDepth && H.setDepth)tdb::Call<void*>(H.setDepth,t_hud.view,t_hud.depth);"
+      ]
+    },
+    {
+      "at": 861,
+      "remove": 0,
+      "insert": [
+        "void* DrawMagicRings(void* element,void* ctx,HudElem& e){",
+        "    if(tdb::Version()!=83 || !M.arrLength || !M.arrValue || !H.screenSize)return nullptr;",
+        "    void* ui=FindComponent(e.tr,\"app.ui020802\");",
+        "    if(!ui || Reference(ui,104,\"via.gui.View\")!=e.view || !scan::Readable(ui,320))return nullptr;",
+        "    const auto dict=Rd<uintptr_t>((uintptr_t)ui+304); // ReticleDict",
+        "    if(!dict || !scan::Readable((void*)dict,64))return nullptr;",
+        "    auto entries=Reference((void*)dict,24,\"System.Array\");",
+        "    int count=Rd<int>(dict+60);",
+        "    if(count<1 || count>128 || !entries || tdb::Call<int>(M.arrLength,entries,0)<count)return nullptr;",
+        "    static auto point=tdb::FindMethod(\"app.ui020802.MagicReticle\",\"get_Pos\",true);",
+        "    static auto shown=tdb::FindMethod(\"via.gui.PlayObject\",\"get_Visible\",true);",
+        "    static auto actual=tdb::FindMethod(\"via.gui.PlayObject\",\"get_ActualVisible\",true);",
+        "    static auto show=tdb::FindMethod(\"via.gui.PlayObject\",\"set_Visible\",true);",
+        "    if(!point || !shown || !actual || !show)return nullptr;",
+        "    struct Ring {void* panel;layout::Tag tag;bool bound;};",
+        "    Ring rings[32]{};",
+        "    int n=0;",
+        "    float canvas[4]{};tdb::CallOut(H.screenSize,canvas,e.view);",
+        "    for(int i=0;i<count;i++){",
+        "        auto entry=tdb::Call<void*>(M.arrValue,entries,i);",
+        "        auto lock=Reference(entry,24,\"app.LockOnTargetWork\");",
+        "        auto marker=Reference(entry,32,\"app.ui020802.MagicReticle\");",
+        "        if(!lock || !marker || Reference(marker,32,\"app.LockOnTargetWork\")!=lock)continue;",
+        "        auto panel=Reference(marker,16,\"via.gui.Panel\");",
+        "        if(!panel || !tdb::Call<bool>(shown,panel) || !tdb::Call<bool>(actual,panel))continue;",
+        "        if(n==32)return nullptr;",
+        "        auto& ring=rings[n++];ring.panel=panel;",
+        "        V4 p{};tdb::CallOut(point,&p,marker);",
+        "        ring.tag.anchor={p.x,p.y,p.z};",
+        "        ring.bound=std::isfinite(Len(ring.tag.anchor)) && TagPivot(Reference(marker,24,\"via.gui.Panel\"),canvas,ring.tag);",
+        "    }",
+        "    // Fade-out instances are no longer keyed by a live target; don't redraw",
+        "    // their last screen positions once per remaining target.",
+        "    auto list=Rd<uintptr_t>((uintptr_t)ui+312);",
+        "    if(list && scan::Readable((void*)list,28)){",
+        "        auto items=Reference((void*)list,16,\"System.Array\");",
+        "        int size=Rd<int>(list+24);",
+        "        if(size<0 || size>128 || (size && (!items || tdb::Call<int>(M.arrLength,items,0)<size)))return nullptr;",
+        "        for(int i=0;i<size;i++){",
+        "            auto item=tdb::Call<void*>(M.arrValue,items,i);",
+        "            if(!tdb::IsA(item,\"app.ui020802.MagicReticle\"))continue;",
+        "            auto panel=Reference(item,16,\"via.gui.Panel\");",
+        "            if(!panel || !tdb::Call<bool>(shown,panel))continue;",
+        "            bool duplicate=false;",
+        "            for(int j=0;j<n;j++)if(rings[j].panel==panel){duplicate=true;break;}",
+        "            if(duplicate)continue;",
+        "            if(n==32)return nullptr;",
+        "            rings[n++].panel=panel;",
+        "        }",
+        "    }",
+        "    for(int i=0;i<n;i++)tdb::Call<void*>(show,rings[i].panel,false);",
+        "    void* result=nullptr;",
+        "    for(int i=0;i<n;i++){",
+        "        HudRestore restore{};",
+        "        if(!rings[i].bound || !HudPre(element,e,restore,&rings[i].tag))continue;",
+        "        tdb::Call<void*>(show,rings[i].panel,true);",
+        "        result=o_GuiDraw(element,ctx);",
+        "        tdb::Call<void*>(show,rings[i].panel,false);",
+        "        HudPost(restore);",
+        "    }",
+        "    for(int i=0;i<n;i++)tdb::Call<void*>(show,rings[i].panel,true);",
+        "    return result;",
+        "}",
+        "",
+        "struct SubtitleShadow {",
+        "    void* text=nullptr;",
+        "    bool enabled=false;",
+        "    float strength=0,distance=0;",
+        "};",
+        "struct ShadowMethods {",
+        "    void *getEnabled,*setEnabled,*getStrength,*setStrength,*getDistance,*setDistance;",
+        "};",
+        "const ShadowMethods& TextShadowMethods(){",
+        "    const auto find=[](const char* name){return tdb::FindMethod(\"via.gui.Text\",name,true);};",
+        "    static const ShadowMethods m{find(\"get_ShadowEnable\"),find(\"set_ShadowEnable\"),",
+        "        find(\"get_ShadowStrength\"),find(\"set_ShadowStrength\"),find(\"get_ShadowDistance\"),find(\"set_ShadowDistance\")};",
+        "    return m;",
+        "}",
+        "bool AddSubtitleShadow(void* text,SubtitleShadow& restore){",
+        "    const auto& m=TextShadowMethods();",
+        "    if(!text || !m.getEnabled || !m.setEnabled || !m.getStrength || !m.setStrength || !m.getDistance || !m.setDistance)return false;",
+        "    const float strength=tdb::Call<float>(m.getStrength,text),distance=tdb::Call<float>(m.getDistance,text);",
+        "    if(!std::isfinite(strength) || !std::isfinite(distance))return false;",
+        "    restore={text,tdb::Call<bool>(m.getEnabled,text),strength,distance};",
+        "    tdb::Call<void*>(m.setStrength,text,.65f);",
+        "    tdb::Call<void*>(m.setDistance,text,1.4f);",
+        "    tdb::Call<void*>(m.setEnabled,text,true);",
+        "    LOG_ONCE(\"Combat40: subtitle glyph shadow enabled\");",
+        "    return true;",
+        "}",
+        "void RestoreSubtitleShadow(const SubtitleShadow& state){",
+        "    if(!state.text)return;",
+        "    const auto& m=TextShadowMethods();",
+        "    tdb::Call<void*>(m.setEnabled,state.text,state.enabled);",
+        "    tdb::Call<void*>(m.setDistance,state.text,state.distance);",
+        "    tdb::Call<void*>(m.setStrength,state.text,state.strength);",
+        "}"
       ]
     },
     {
@@ -1461,8 +1629,14 @@
       "at": 876,
       "remove": 1,
       "insert": [
-        "    const bool actor=vr && hud && !menu && (e.name==\"ui022601\" || e.name==\"ui020601\") &&",
-        "        InterlockedCompareExchange(&layout::ready,0,0);",
+        "    const bool actor=vr && hud && !menu && ActorHud(e.name);",
+        "    if(actor && e.name==\"ui020802\" && !(HudLayerOn() && HudLayerActive())){",
+        "        t_inGuiDraw++;",
+        "        auto result=DrawMagicRings(element,ctx,e);",
+        "        t_inGuiDraw--;",
+        "        InterlockedDecrement(&g_guiInFlight);",
+        "        return result;",
+        "    }",
         "    // A nested selection draw must not replace its parent's saved matrix.",
         "    HudRestore restore{};",
         "    bool mod = hud && HudPre(element,e,restore);",
@@ -1478,10 +1652,14 @@
         "    // TDB83 app.ui021101: BG is separate from OriginalPnl and OriginalText.",
         "    // Scope alpha to this draw only, including the flat cinematic path.",
         "    void* bg=nullptr; Rgba original{},masked{};",
+        "    SubtitleShadow shadows[16]{};",
+        "    int lines=0;",
         "    static void *get=nullptr,*set=nullptr;",
         "    if(e.name==\"ui021101\" && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
         "        auto ui=FindComponent(e.tr,\"app.ui021101\");",
         "        if(ui && Reference(ui,104,\"via.gui.View\")==e.view){",
+        "            const bool shadow=AddSubtitleShadow(Reference(ui,296,\"via.gui.Text\"),shadows[lines]);",
+        "            if(shadow)lines++;",
         "            auto panel=Reference(ui,304,\"via.gui.Panel\");",
         "            if(panel && panel!=Reference(ui,288,\"via.gui.Panel\")){",
         "                if(!get)get=tdb::FindMethodOf(panel,\"get_ColorScale\");",
@@ -1489,9 +1667,24 @@
         "                if(get && set){",
         "                    tdb::CallOut(get,&original,panel);",
         "                    if(original.a>0 && original.a<=1.f){",
-        "                        masked=original;masked.a=0;",
+        "                        masked=original;masked.a=shadow?0.f:original.a*.18f;",
         "                        bg=panel;tdb::Call<void*>(set,bg,&masked);",
         "                        LOG_ONCE(\"Comfort15: ui021101 BG masked\");",
+        "                    }",
+        "                }",
+        "            }",
+        "        }",
+        "    }else if(vr && e.name==\"ui022901\" && !g_set.safeMode && tdb::Version()==83 && M.arrLength && M.arrValue){",
+        "        auto ui=FindComponent(e.tr,\"app.ui022901\");",
+        "        if(ui && Reference(ui,104,\"via.gui.View\")==e.view && scan::Readable(ui,304)){",
+        "            const auto list=Rd<uintptr_t>((uintptr_t)ui+296);",
+        "            if(list && scan::Readable((void*)list,28)){",
+        "                auto items=Reference((void*)list,16,\"System.Array\");",
+        "                const int count=Rd<int>(list+24);",
+        "                if(items && count>0 && count<=64 && tdb::Call<int>(M.arrLength,items,0)>=count){",
+        "                    for(int i=0;i<count && lines<16;i++){",
+        "                        auto item=tdb::Call<void*>(M.arrValue,items,i);",
+        "                        if(tdb::IsA(item,\"app.ui022901.Item\") && AddSubtitleShadow(Reference(item,56,\"via.gui.Text\"),shadows[lines]))lines++;",
         "                    }",
         "                }",
         "            }",
@@ -1503,6 +1696,7 @@
       "at": 879,
       "remove": 0,
       "insert": [
+        "    for(int i=lines-1;i>=0;i--)RestoreSubtitleShadow(shadows[i]);",
         "    if(bg){",
         "        Rgba check{};tdb::CallOut(get,&check,bg);",
         "        if(SameRgba(check,masked))tdb::Call<void*>(set,bg,&original);",
@@ -1514,6 +1708,13 @@
       "remove": 1,
       "insert": [
         "    if (mod) HudPost(restore);"
+      ]
+    },
+    {
+      "at": 890,
+      "remove": 1,
+      "insert": [
+        "          F(\"via.GameObject\", \"get_Name\"), F(\"via.gui.View\", \"get_ScreenSize\"), F(\"via.gui.View\",\"get_DepthTest\"), F(\"via.gui.View\",\"set_DepthTest\") };"
       ]
     },
     {
@@ -1733,11 +1934,16 @@
   ],
   "settings.cpp": [
     {
-      "at": 57,
-      "remove": 1,
+      "at": 49,
+      "remove": 42,
       "insert": [
-        "      \"(F8 switches between reconstruct and stereo. Stereo uses per-eye history automatically.)\","
+        "    C(\"vr_mode\", \"View\", \"Stereo\", \"Same-frame stereo\", \"Both eyes use the same simulation tick.\", &s.vrMode, { \"stereo\" });"
       ]
+    },
+    {
+      "at": 217,
+      "remove": 5,
+      "insert": []
     },
     {
       "at": 281,
@@ -1762,19 +1968,56 @@
       ]
     },
     {
+      "at": 304,
+      "remove": 23,
+      "insert": []
+    },
+    {
       "at": 359,
       "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 377,
+      "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 536,
+      "remove": 0,
       "insert": [
-        "    H(\"hotkey_vr_mode\", \"Stereo\", \"Reconstruct / stereo\", &s.hkCycleMode);"
+        "    g_set.vrMode = MODE_STEREO;",
+        "    if (ConfigStr(\"vr_mode\",\"stereo\")!=\"stereo\") ConfigSet(\"vr_mode\",\"stereo\");",
+        "    LOGI(\"Stereo41: same-frame stereo only\");"
+      ]
+    },
+    {
+      "at": 537,
+      "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 578,
+      "remove": 1,
+      "insert": [
+        "        g_set.vrMode = MODE_STEREO;"
       ]
     }
   ],
   "settings.h": [
     {
-      "at": 12,
-      "remove": 0,
+      "at": 11,
+      "remove": 1,
       "insert": [
+        "    int   vrMode = MODE_STEREO;",
         "    bool directorVR = true;"
+      ]
+    },
+    {
+      "at": 86,
+      "remove": 1,
+      "insert": [
+        "    std::string hkMenu = \"HOME | L3+R3\", hkRecenter = \"F9 | none\", hkFlat = \"F6 | none\","
       ]
     }
   ],
@@ -1824,10 +2067,11 @@
         "#include \"HudOcclusion.h\"",
         "void InstallMenuHighlight(); void MenuReport(); void MenuTarget(unsigned,unsigned,bool);",
         "extern volatile LONG picoStartupWaiting;",
-        "namespace re { bool PlayerOrigin(Vec3* p); int GroundContact(); bool ChoiceCameraActive(); bool PickerActive(); }",
+        "namespace re { bool PlayerOrigin(Vec3* p,float* yaw); int GroundContact(); bool ChoiceCameraActive(); bool PickerActive(); }",
         "extern volatile LONG holoInput;",
         "volatile LONG holoCutEpoch=0;",
-        "static Observation observer;"
+        "static Observation observer;",
+        "static volatile LONG recallObserver=0;"
       ]
     },
     {
@@ -1923,12 +2167,12 @@
       "insert": [
         "    if(!g_inSecondPass){",
         "        if(g_set.vrMode==MODE_STEREO && (!stereo::Prepare() || stereo::Faulted())){",
-        "            g_set.vrMode=MODE_RECON; // retain safe default; do not persist failed experiment",
+        "            LOG_ONCE(\"Stereo41: stereo unavailable; using safe flat display\");",
         "        }",
         "        stereo::ReleaseInactive();",
         "    }",
         "    int mode = g_inSecondPass ? MODE_STEREO : g_set.vrMode;",
-        "    if (mode == MODE_STEREO && !g_secondPassOk) {",
+        "    if (mode == MODE_STEREO && (!g_secondPassOk || stereo::Faulted())) {",
         "        LOG_ONCE(\"Twin14: second pass unavailable, flat fallback\");",
         "        mode = MODE_SCREEN;",
         "    }"
@@ -2035,11 +2279,13 @@
       "insert": [
         "    // Read on the engine thread only, outside the view hook and frame lock.",
         "    Vec3 origin{};",
+        "    float actorYaw=NAN;",
         "    const LONG stick=InterlockedCompareExchange(&holoInput,0,0);",
-        "    const bool protectAction=stick>=0 && ((stick&12) || observer.guarded || observer.airborne);",
+        "    const bool recenter=!g_inSecondPass && InterlockedExchange(&recallObserver,0)!=0;",
+        "    const bool protectAction=recenter || (stick>=0 && ((stick&12) || observer.guarded || observer.airborne));",
         "    const bool thirdPerson=!director && !g_inSecondPass && vr && !pausedNow && !choice && !g_set.firstPerson &&",
         "                           !g_fpActive && (protectAction || !re::AimCameraActive());",
-        "    const bool hasOrigin=thirdPerson && g_set.decoupledPitch && re::PlayerOrigin(&origin);",
+        "    const bool hasOrigin=thirdPerson && g_set.decoupledPitch && re::PlayerOrigin(&origin,&actorYaw);",
         "    const int contact=hasOrigin && !g_inSecondPass?re::GroundContact():-1;",
         "    if(!g_inSecondPass){",
         "        if(!hasOrigin)InterlockedExchange(&walkview::angle,0);",
@@ -2070,10 +2316,10 @@
         "        // Ignore temporary controller focus loss without interpreting -1 as pressed buttons.",
         "        const int controls=stick>=0?stick:((observer.held?1:0)|(observer.turnHeld?2:0));",
         "        LOG_ONCE(\"Holoport: Joint v8 + Optics 12 fixed rig, Twin14: same tick, protected actions, shared menu canvas\");",
-        "        if(observer.begin(ok,controls,Now(),hasOrigin,origin,contact) && vr) {",
+        "        if(observer.begin(ok,controls,Now(),hasOrigin,origin,contact,actorYaw,recenter) && vr) {",
         "            ++g_modeEpoch;",
         "            InterlockedExchange(&holoCutEpoch,(LONG)g_modeEpoch);",
-        "            LOGI(\"Holoport: reposition epoch %u (%s) step %.2f contact %d tilt %.1f back %.2f\",g_modeEpoch,ok?(observer.turnCut?\"right\":observer.stepCut?\"interval\":observer.zoomCut?\"adjust\":\"left\"):\"reset\",observer.camera.size,contact,observer.tilt,observer.camera.z);",
+        "            LOGI(\"Holoport: reposition epoch %u (%s) step %.2f contact %d tilt %.1f back %.2f\",g_modeEpoch,ok?(observer.recallCut?\"recall\":observer.turnCut?\"right\":observer.stepCut?\"interval\":observer.zoomCut?\"adjust\":\"left\"):\"reset\",observer.camera.size,contact,observer.tilt,observer.camera.z);",
         "        }",
         "    }",
         "    g_fs.viewEpoch=g_modeEpoch;",
@@ -2118,6 +2364,16 @@
       "remove": 1,
       "insert": [
         "        re::RunRenderChainAgain([] { AcquireSRWLockExclusive(&g_fsLock); g_fs.eye = 1; ReleaseSRWLockExclusive(&g_fsLock); });   // the prepare step already sees the right eye"
+      ]
+    },
+    {
+      "at": 862,
+      "remove": 1,
+      "insert": [
+        "void ActRecenter() {",
+        "    InterlockedExchange(&recallObserver,1);",
+        "    xr::RequestRecenter();",
+        "}"
       ]
     },
     {
@@ -2191,7 +2447,7 @@
         "        want[0].y+=.265f*vt*Dp;",
         "        LOG_ONCE(\"HUD36: ui020501 upper visor at %.2f m\",Dp);",
         "    }",
-        "    if(layout::plate(group) && !target)return false;",
+        "    if((layout::plate(group) || group==layout::TargetRing) && !target)return false;",
         "    const bool window=group>0 && group<layout::Count && !layout::plate(group);"
       ]
     },
@@ -2270,30 +2526,26 @@
         "    // game is orbiting the player while our observation point is held.",
         "    if(target){",
         "        if(g_fs.kind!=FRAME_EYE && !(g_fs.kind==FRAME_MONO && g_activeMode==MODE_RECON))return false;",
-        "        auto a=layout::read().values.row[group];",
+        "        const bool ring=group==layout::TargetRing;",
+        "        const auto a=ring?layout::Item{0,0,0,1}:layout::read().values.row[group];",
         "        Vec3 anchor=target->anchor+Vec3{0,a.y,0};",
         "        float center[4];Transform4(V,anchor,center);",
         "        float distance=sz*center[2];",
         "        if(!(distance>1.1f && distance<150.f))return false;",
         "        // The original square-frustum mapping stretched glyphs vertically",
         "        // and moved the label when changing scale. Keep its pivot in place.",
-        "        float halfW=a.size*std::clamp(distance,2.f,9.f)/fabsf(G.m[0]);",
+        "        float halfW=a.size*(ring?distance:std::clamp(distance,2.f,9.f))/fabsf(G.m[0]);",
         "        float halfH=halfW*ch/cw;",
-        "        if(g_fs.uiPlayerValid && g_fs.baseValid){",
-        "            const Mat4 centerView=RigidInverse(Mul(g_fs.base,EyeInBase(2)));",
-        "            auto inView=[&](Vec3 p){",
-        "                float v[4];Transform4(centerView,p,v);return Vec3{v[0],v[1],v[2]};",
-        "            };",
-        "            Vec3 label=inView(anchor);",
-        "            label.x+=a.x;",
-        "            if(hudDepth::BehindAvatar(inView(g_fs.uiPlayer),inView(g_fs.uiPlayer+Vec3{0,1.92f,0}),",
-        "                                      label,halfW*.20f,halfH*.105f,sz)){",
-        "                LOG_ONCE(\"HUD occlusion: distant actor label overlaps the local avatar\");",
-        "                return false;",
-        "            }",
-        "        }",
         "        Vec3 right{halfW,0,0},top{0,halfH,0};",
         "        Vec3 c{center[0]+a.x,center[1],center[2]};",
+        "        // Lock points can sit slightly inside the target surface. Pull the",
+        "        // ring forward along the eye ray, so it still projects onto the point.",
+        "        if(ring){",
+        "            Vec3 eye{};",
+        "            if(SharedView() && g_fs.kind==FRAME_EYE)",
+        "                eye=Col(Mul(RigidInverse(HeadNoRoll()),EyeInBase(g_fs.eye)),3);",
+        "            c=hudDepth::LockCenter(c,eye,sz);",
+        "        }",
         "        static volatile LONG counted=0;",
         "        if((InterlockedIncrement(&counted)%90)==1 && counted<3000){",
         "            float a4[4];Transform4(Pe,c,a4);",
@@ -2301,8 +2553,16 @@
         "        }",
         "        want[0]=c-right*target->u-top*target->v;",
         "        want[1]=want[0]+right;want[2]=want[0]+top;",
-        "        if(group==layout::Pawn)LOG_ONCE(\"Spatial: pawn tag paired with native overhead position\");",
-        "        else LOG_ONCE(\"Spatial: enemy gauge from overhead controller\");"
+        "        if(ring)LOG_ONCE(\"Combat40: lock ring on the world target, scene depth test\");",
+        "        else if(group==layout::Pawn)LOG_ONCE(\"Spatial: pawn tag paired with native overhead position\");",
+        "        else LOG_ONCE(\"Combat40: enemy gauge on the overhead anchor, scene depth test\");"
+      ]
+    },
+    {
+      "at": 1111,
+      "remove": 0,
+      "insert": [
+        "        if(target)return false;"
       ]
     },
     {
@@ -2346,18 +2606,16 @@
   ],
   "xr.cpp": [
     {
-      "at": 0,
-      "remove": 0,
-      "insert": [
-        "#include \"ViewPolicy.h\""
-      ]
-    },
-    {
       "at": 26,
       "remove": 0,
       "insert": [
         "#include \"PicoRightPad.h\""
       ]
+    },
+    {
+      "at": 27,
+      "remove": 1,
+      "insert": []
     },
     {
       "at": 34,
@@ -2504,6 +2762,16 @@
       ]
     },
     {
+      "at": 85,
+      "remove": 1,
+      "insert": []
+    },
+    {
+      "at": 87,
+      "remove": 1,
+      "insert": []
+    },
+    {
       "at": 91,
       "remove": 0,
       "insert": [
@@ -2520,62 +2788,45 @@
       ]
     },
     {
-      "at": 273,
-      "remove": 1,
-      "insert": [
-        "    float3 raw = col.rgb;",
-        "    if (c0.x > 0.0) col.rgb = lerp(col.rgb,Fxaa(u),c0.x);"
-      ]
-    },
-    {
-      "at": 276,
-      "remove": 1,
-      "insert": [
-        "        float3 e = Fetch(u + float2(t.x, 0)).rgb, w = Fetch(u - float2(t.x, 0)).rgb;",
-        "        float3 n = Fetch(u + float2(0, t.y)).rgb, s = Fetch(u - float2(0, t.y)).rgb;",
-        "        float3 b = (e + w + n + s) * 0.25;",
-        "        if (c0.y > 0.5) {",
-        "            // Same taps as the original blit. Limit boost on isolated pixels,",
-        "            // high contrast silhouettes, bright hair and very dark noise.",
-        "            float y = Luma(raw), lo = min(min(Luma(e),Luma(w)),min(Luma(n),Luma(s)));",
-        "            float hi = max(max(Luma(e),Luma(w)),max(Luma(n),Luma(s)));",
-        "            float span = max(y,hi) - min(y,lo);",
-        "            float adapt = p1.w > 0.5 ? max(0.12, 1.65 * sqrt(saturate(y))) : 1;",
-        "            float detail = (1 - smoothstep(0.10,0.31,span/adapt)) *",
-        "                           smoothstep(0.008,0.04,span/adapt);",
-        "            float isolated = max(max(lo-y,y-hi),0) / max(span,0.0001);",
-        "            float coherent = 1 - smoothstep(0.42,0.90,isolated);",
-        "            float strength = saturate(p1.y / 0.15);",
-        "            col.rgb = lerp(col.rgb,raw,0.18 * detail * coherent * strength);",
-        "            float fine = Luma(col.rgb-b);",
-        "            float cap = min(0.021 * adapt,span*0.18);",
-        "            float gain = min(p1.y * 2.8,0.70) * detail * coherent;",
-        "            float v = clamp(fine * gain,-cap,cap);",
-        "            float base = Luma(col.rgb);",
-        "            // Never push a local extremum further out of the original",
-        "            // neighbourhood, including detail that FXAA already smoothed.",
-        "            v = clamp(v,min(0,min(lo,y)-base),max(0,max(hi,y)-base));",
-        "            col.rgb += v;",
-        "            if (c0.y > 1.5) {",
-        "                // Resolve bright undersampled ridges within this eye. A",
-        "                // monotonic edge has a much smaller second derivative.",
-        "                float light = max(y,hi);",
-        "                float residual = abs(y-Luma(b));",
-        "                float risk = smoothstep(0.035,0.18,span/adapt) *",
-        "                    smoothstep(0.10,0.44,residual/max(span,0.0001));",
-        "                float highlight = smoothstep(0.22,0.56,light);",
-        "                float blend = lerp(0.035,0.21,highlight) + risk * lerp(0.19,0.73,highlight);",
-        "                float3 resolved = lerp(lerp(raw,col.rgb,0.35),b,0.57);",
-        "                col.rgb = lerp(col.rgb,resolved,blend);",
-        "            }",
-        "            return float4(Out(col.rgb),1);",
-        "        }"
-      ]
-    },
-    {
-      "at": 282,
+      "at": 270,
       "remove": 0,
       "insert": [
+        "// Share one detail transfer function between depth-validated stereo and its",
+        "// plain-eye fallback. Never reuse the other eye's texture to sharpen detail.",
+        "float3 Detail41(float2 uv, float3 raw, float3 filtered) {",
+        "    if (p1.y <= 0) return filtered;",
+        "    float2 t=p2.zw;",
+        "    float3 e=Fetch(uv+float2(t.x,0)).rgb, w=Fetch(uv-float2(t.x,0)).rgb;",
+        "    float3 n=Fetch(uv+float2(0,t.y)).rgb, s=Fetch(uv-float2(0,t.y)).rgb;",
+        "    float3 b=(e+w+n+s)*0.25;",
+        "    if(c0.y < 0.5) return filtered+clamp(dot(filtered-b,float3(.2126,.7152,.0722))*p1.y,-.035,.035);",
+        "    // Recover mid-contrast texture without exaggerating isolated bright pixels,",
+        "    // fine silhouettes or near-flat noise. All limits use the unfiltered eye.",
+        "    float y=Luma(raw), lo=min(min(Luma(e),Luma(w)),min(Luma(n),Luma(s)));",
+        "    float hi=max(max(Luma(e),Luma(w)),max(Luma(n),Luma(s)));",
+        "    float span=max(y,hi)-min(y,lo);",
+        "    float detail=smoothstep(.009,.04,span)*(1-smoothstep(.13,.32,span));",
+        "    float isolated=max(max(lo-y,y-hi),0)/max(span,.0001);",
+        "    float confidence=detail*(1-smoothstep(.40,.88,isolated));",
+        "    bool clearProfile=c0.y<1.5;",
+        "    float3 col=lerp(filtered,raw,(clearProfile?.58:.18)*confidence);",
+        "    float gain=min(p1.y*(clearProfile?3.5:1.9),.65);",
+        "    float cap=min(clearProfile?.022:.014,span*.17);",
+        "    float v=clamp(Luma(col-b)*gain*confidence,-cap,cap);",
+        "    float base=Luma(col);",
+        "    return col+clamp(v,min(0,min(y,lo)-base),max(0,max(y,hi)-base));",
+        "}"
+      ]
+    },
+    {
+      "at": 271,
+      "remove": 8,
+      "insert": [
+        "    float2 u=lerp(uvRect.xy,uvRect.zw,i.uv);",
+        "    float3 raw=Fetch(u).rgb;",
+        "    float3 filtered=c0.x>0?lerp(raw,Fxaa(u),c0.x):raw;",
+        "    return float4(Out(Detail41(u,raw,filtered)),1);",
+        "}",
         "// Same-world-surface lighting correction. Geometry and image position always",
         "// come from this eye. The other eye contributes only a bounded luminance delta,",
         "// and only when the two submitted depth buffers agree on the surface.",
@@ -2644,30 +2895,40 @@
         "        edge=max(edge,max(abs(Luma(Fetch(u).rgb-own)),abs(Luma(OtherEye.SampleLevel(S,v,0).rgb-b))));",
         "        float delta=Luma(OtherEye.SampleLevel(S,v,0).rgb-Fetch(u).rgb);",
         "        if(delta*center<0 || abs(delta-center)>0.09)continue;",
-        "        sum+=delta;count+=1;",
-        "    }",
+        "        sum+=delta;count+=1;"
+      ]
+    },
+    {
+      "at": 280,
+      "remove": 1,
+      "insert": [
         "    float shade=sum/count;",
         "    // Suppress corrections on depth discontinuities or unsupported edges. No blur,",
         "    // no resampling of the rendered geometry, no transfer from an occluded eye.",
         "    float gain=lerp(0.22,0.44,saturate((count-1)/3));",
         "    float protect=discontinuity ? 0 : (1-smoothstep(0.045,0.14,edge))*smoothstep(1,3,count);",
-        "    return clamp(shade*gain,-0.06,0.06)*protect;",
-        "}",
+        "    return clamp(shade*gain,-0.06,0.06)*protect;"
+      ]
+    },
+    {
+      "at": 282,
+      "remove": 17,
+      "insert": [
         "float4 PSFusion(VO i):SV_Target {",
         "    float2 uv=lerp(uvRect.xy,uvRect.zw,i.uv);",
         "    float3 original=Fetch(uv).rgb;",
         "    float d=RawDepth(EyeDepth,uv);",
         "    if(ClearSky(uv,d))return float4(Out(original),1);",
         "    float3 color=c0.x>0.0?lerp(original,Fxaa(uv),c0.x):original;",
-        "    if(p1.y>0){",
-        "        float2 t=p2.zw;",
-        "        float3 b=(Fetch(uv+float2(t.x,0)).rgb+Fetch(uv-float2(t.x,0)).rgb+",
-        "                  Fetch(uv+float2(0,t.y)).rgb+Fetch(uv-float2(0,t.y)).rgb)*0.25;",
-        "        color+=clamp(dot(color-b,float3(.2126,.7152,.0722))*p1.y,-.035,.035);",
-        "    }",
+        "    color=Detail41(uv,original,color);",
         "    color+=FusionDelta(uv,original,DecodeDepth(d,fusionOwnDepth));",
-        "    return float4(Out(color),1);",
-        "}",
+        "    return float4(Out(color),1);"
+      ]
+    },
+    {
+      "at": 300,
+      "remove": 135,
+      "insert": [
         "",
         ""
       ]
@@ -2707,6 +2968,11 @@
         "    }",
         "    LOGI(\"Fusion30: surface consistency pipeline %s\",g_fusionPso?\"ready; clear sky bypasses the edge filter\":\"unavailable, original stereo retained\");"
       ]
+    },
+    {
+      "at": 493,
+      "remove": 1,
+      "insert": []
     },
     {
       "at": 557,
@@ -2773,7 +3039,7 @@
         "        k.rot[i][3]=rel.m[12+i]*scale;",
         "        k.ownDepth[i]=a.depthRow[i];k.otherDepth[i]=b.depthRow[i];",
         "    }",
-        "    k.ownDepth[3]=k.otherDepth[3]=g_set.reconDepth==0?0.f:1.f;",
+        "    k.ownDepth[3]=k.otherDepth[3]=1.f;",
         "    return true;",
         "}"
       ]
@@ -2840,20 +3106,12 @@
         "        LOGI(\"Stereo sequence: ended after timeout, captured %ld/6\",burst.captured);",
         "        layout::tell(layout::Hint::PhotoFailed,3000);",
         "    }",
-        "    bool waitingForHoloPair=false;",
-        "    static optics::Gap depthGap;",
-        "    auto matchingDepth=[](const Slot* color,const Slot* depth){",
-        "        return color && depth && color->copyValue==depth->copyValue &&",
-        "            color->rec.seq==depth->rec.seq && color->rec.epoch==depth->rec.epoch &&",
-        "            color->rec.kind==FRAME_MONO && depth->rec.kind==FRAME_MONO &&",
-        "            color->rec.mode==MODE_RECON && depth->rec.mode==MODE_RECON;",
-        "    };",
-        "    static unsigned long long depthWait=0, depthOk=0, depthFail=0;"
+        "    bool waitingForHoloPair=false;"
       ]
     },
     {
       "at": 752,
-      "remove": 1,
+      "remove": 12,
       "insert": [
         "        const bool strictPair = g_set.vrMode==MODE_STEREO;",
         "        if(strictPair && comp::HostTakePair(idx))",
@@ -2878,23 +3136,16 @@
         "            lastPv[0].subImage.swapchain==g_eye[0].sc && lastPv[1].subImage.swapchain==g_eye[1].sc &&",
         "            HoloBetweenEyes(s[0]->rec.epoch,s[1]->rec.epoch,",
         "                (unsigned)InterlockedCompareExchange(&holoCutEpoch,0,0),newestEye,newestC);",
-        "        if (!waitingForHoloPair && s[2] && newestC>newestEye && s[2]->rec.kind==FRAME_MONO &&",
-        "            s[2]->rec.mode==MODE_RECON && g_set.vrMode==MODE_RECON) {",
-        "            const bool matched=matchingDepth(s[2],s[4]);",
-        "            const bool chains=lastPvOk && lastPv[0].subImage.swapchain==g_eye[0].sc &&",
-        "                              lastPv[1].subImage.swapchain==g_eye[1].sc;",
-        "            waitingForHoloPair=depthGap.reuse(true,chains,matched,s[2]->rec.epoch);",
-        "            if(waitingForHoloPair)++depthWait;",
-        "        }",
         "        if(waitingForHoloPair) {",
         "            for(int c=0;c<5;++c) if(s[c]) comp::HostRelease(c,idx[c],g_fenceVal);",
         "        } else {"
       ]
     },
     {
-      "at": 783,
-      "remove": 1,
+      "at": 782,
+      "remove": 2,
       "insert": [
+        "        else if (s[2]) { comp::NoteShown(2); }",
         "        if (flat && !g_wasFlat) g_screenAnchor.valid = g_panelAnchor.valid = false;"
       ]
     },
@@ -2919,10 +3170,15 @@
       ]
     },
     {
+      "at": 795,
+      "remove": 9,
+      "insert": []
+    },
+    {
       "at": 819,
       "remove": 0,
       "insert": [
-        "            if(!g_set.reconUiFront && g_set.hudStereo!=1)Dp=std::min(Dp,hudDepth::DialogueLimit);"
+        "            if(g_set.hudStereo!=1)Dp=std::min(Dp,hudDepth::DialogueLimit);"
       ]
     },
     {
@@ -2934,6 +3190,11 @@
         "        if(lastLayout!=serial){g_panelAnchor.valid=false;lastLayout=serial;}",
         "        if (ps != g_panelSerial || !g_panelAnchor.valid) { g_panelSerial = ps; SetAnchor(g_panelAnchor, views, distCinema); }"
       ]
+    },
+    {
+      "at": 847,
+      "remove": 17,
+      "insert": []
     },
     {
       "at": 885,
@@ -2952,7 +3213,7 @@
         "        static layout::GuideDock dock;",
         "        float guideHeight=dock.offset(layoutEdit)*distCinema;",
         "        bool toast=!guide.menu && layoutEdit.selected<0 && guide.note.kind!=layout::Hint::None &&",
-        "                   (eyes || (mono && s[2]->rec.mode==MODE_RECON)) && (InterlockedCompareExchange(&layout::ready,0,0) || layout::padNote(guide.note.kind));",
+        "                   eyes && (InterlockedCompareExchange(&layout::ready,0,0) || layout::padNote(guide.note.kind));",
         "        static bool priorToast=false;",
         "        if(toast && !priorToast)SetAnchor(g_panelAnchor,views,distCinema);",
         "        priorToast=toast;",
@@ -2961,17 +3222,22 @@
       ]
     },
     {
-      "at": 916,
-      "remove": 1,
+      "at": 891,
+      "remove": 81,
+      "insert": []
+    },
+    {
+      "at": 985,
+      "remove": 2,
       "insert": [
-        "            reconOn = rdy && matchingDepth(src,s[4]) && s[4]->w && s[4]->h && s[4]->w <= src->w && s[4]->h <= src->h &&"
+        "                Barrier(src->tex, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);"
       ]
     },
     {
-      "at": 963,
-      "remove": 0,
+      "at": 991,
+      "remove": 6,
       "insert": [
-        "                recon::BeginView(src->rec.epoch,in[0]);"
+        "                {"
       ]
     },
     {
@@ -2981,8 +3247,7 @@
         "                    // DLSS already resolves subpixel detail. Retain part of the edge filter on the stereo path.",
         "                    const float fxaaStrength = eyes && src->rec.mode==MODE_STEREO ? 0.5f : 1.f;",
         "                    k.c[0][0] = g_set.fxaa ? fxaaStrength : 0.f;",
-        "                    k.c[0][1] = layoutEdit.values.clear && g_set.vrMode==MODE_AER && !guide.menu &&",
-        "                                k.p1[3]<1.5f ? float(layoutEdit.values.clear) : 0.f;",
+        "                    k.c[0][1] = eyes && src->rec.mode==MODE_STEREO && k.p1[3]<0.5f ? float(layoutEdit.values.clear) : 0.f;",
         "                    if(e==0){",
         "                        static int prev=-1;",
         "                        int enabled=(int)k.c[0][1];",
@@ -2999,8 +3264,8 @@
       "remove": 5,
       "insert": [
         "                    FusionConsts fc{};Slot* ownD=nullptr;Slot* otherD=nullptr;",
-        "                    bool fuse=!mono && !recon && k.p1[3]<0.5f && FusionData(s,idx,e,fc,ownD,otherD);",
-        "                    if(s[0] && s[1] && !mono && !recon && s[0]->rec.mode==MODE_STEREO){",
+        "                    bool fuse=!mono && k.p1[3]<0.5f && FusionData(s,idx,e,fc,ownD,otherD);",
+        "                    if(s[0] && s[1] && !mono && s[0]->rec.mode==MODE_STEREO){",
         "                        if(fuse)InterlockedIncrement(&g_fusionDraws);else InterlockedIncrement(&g_fusionFallback);",
         "                    }",
         "                    if(fuse){",
@@ -3030,6 +3295,13 @@
         "                        g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);",
         "                        g_list->DrawInstanced(3, 1, 0, 0);",
         "                    }"
+      ]
+    },
+    {
+      "at": 1011,
+      "remove": 1,
+      "insert": [
+        "                if (!mono) {"
       ]
     },
     {
@@ -3073,29 +3345,17 @@
         "        // encoder. Both slots belong to this projection submission.",
         "        bool grabbed=false;",
         "        bool burstGrab=false;",
-        "        const bool validEyes=!reconPic && eyes && s[0] && s[1] && s[0]->tex && s[1]->tex &&",
+        "        const bool validEyes=eyes && s[0] && s[1] && s[0]->tex && s[1]->tex &&",
         "            s[0]->tex!=s[1]->tex && s[0]->rec.epoch==s[1]->rec.epoch;",
         "        const ULONGLONG captureTime=GetTickCount64();",
         "        const bool cinemaOnly=!eyes && !mono && s[2] && s[2]->tex && g_submittedCapture;",
-        "        const ULONGLONG seqL=cinemaOnly?s[2]->rec.seq:reconPic && reconOn?s[2]->rec.seq:(validEyes?s[0]->rec.seq:0);",
-        "        const ULONGLONG seqR=cinemaOnly?seqL:reconPic && reconOn?seqL:(validEyes?s[1]->rec.seq:0);",
+        "        const ULONGLONG seqL=cinemaOnly?s[2]->rec.seq:(validEyes?s[0]->rec.seq:0);",
+        "        const ULONGLONG seqR=cinemaOnly?seqL:(validEyes?s[1]->rec.seq:0);",
         "        const bool wantBurst=burst.due(captureTime,seqL,seqR,eyegrab::Ready());",
         "        const bool wantSingle=layoutEdit.selected>=0 && !burst.active &&",
-        "            (cinemaOnly || reconOn || validEyes) && eyegrab::Ready() &&",
+        "            (cinemaOnly || validEyes) && eyegrab::Ready() &&",
         "            InterlockedExchange(&layout::capture,0);",
-        "        depthGap.submitted(reconOn, reconOn?s[2]->rec.epoch:0);",
-        "        if(reconPic){",
-        "            if(reconOn)++depthOk; else ++depthFail;",
-        "            if((depthOk+depthFail)%450==1 || (reconOn && depthOk==1))",
-        "                LOGI(\"Optics: reconstructed refreshes %llu, no depth or warmup %llu, delayed once %llu\",depthOk,depthFail,depthWait);",
-        "            if(reconOn && (wantBurst || wantSingle)){",
-        "                grabbed=reconOn && recon::CaptureView(g_list,s[2]->rec.seq,eyegrab::Record);",
-        "                layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,grabbed?6500:3000);",
-        "                if(grabbed) LOGI(\"Optics: reconstructed LR before blit seq %llu epoch %u\",",
-        "                           (unsigned long long)s[2]->rec.seq,s[2]->rec.epoch);",
-        "            }",
-        "        }",
-        "        if(!reconPic && validEyes && (wantBurst || wantSingle)){",
+        "        if(validEyes && (wantBurst || wantSingle)){",
         "            for(int i=0;i<2;i++)Barrier(s[i]->tex,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);",
         "            grabbed=eyegrab::Record(g_list,s[0]->tex,s[1]->tex);",
         "            layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,grabbed?6500:3000);",
@@ -3124,6 +3384,11 @@
         "                 burst.captured,VrActiveMode(),seqL,seqR,captureTime-burst.started);",
         "            if(finished)LOGI(\"Stereo sequence: six pairs queued for PNG export\");"
       ]
+    },
+    {
+      "at": 1079,
+      "remove": 1,
+      "insert": []
     },
     {
       "at": 1082,
@@ -3249,6 +3514,34 @@
         "    LONG corrected=InterlockedExchange(&g_fusionDraws,0),fallback=InterlockedExchange(&g_fusionFallback,0);",
         "    if(corrected||fallback)LOGI(\"Fusion30: eye draws corrected %ld, original fallback %ld\",corrected,fallback);"
       ]
+    },
+    {
+      "at": 1357,
+      "remove": 16,
+      "insert": [
+        "    g_stats = {}; g_gpuLagMax = 0; g_gpuWaits = 0;"
+      ]
+    },
+    {
+      "at": 1389,
+      "remove": 1,
+      "insert": [
+        "        bad = (sizeOk || GraphicsChanging()) ? 0 : bad + 1;"
+      ]
+    },
+    {
+      "at": 1395,
+      "remove": 2,
+      "insert": [
+        "    LOGI(\"RESOLUTION CHECK: %s\", sizeOk ? \"OK - output target matches swapchain; see upscaler for internal scene size\" : \"WARNING - the swap chain is not the game target: something resized it outside the hooks (another overlay, a second proxy DLL)\");"
+      ]
+    }
+  ],
+  "main.cpp": [
+    {
+      "at": 480,
+      "remove": 1,
+      "insert": []
     }
   ]
 }

@@ -1,5 +1,8 @@
-param([ValidateSet('Play','Restore','Check','SelfTest','VerifyInstall')][string]$Mode='Check',[switch]$VR,[switch]$Stereo,[switch]$Eye4K)
-$VR=$true
+param([ValidateSet('Play','Restore','Check','SelfTest','VerifyInstall')][string]$Mode='Check',
+    [switch]$VR,[switch]$Stereo,[switch]$Eye4K,[switch]$Flat,[switch]$Background,
+    [ValidateSet('stereo')][string]$RenderMode='stereo')
+$VR=!$Flat
+if($Stereo -or $Eye4K){$RenderMode='stereo'}
 $env:PSModulePath="$PSHOME\Modules;"+$env:PSModulePath
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -159,23 +162,23 @@ function Restore-Original {
 function Set-VRLaunchOptions([string]$at) {
     $dir=Join-Path $at 'DD2VR'
     $request=Join-Path $dir 'eye-4k.txt'
+    $qualityFile=Join-Path $at 'reframework\data\PicoHub_Stereo41.json'
+    [IO.File]::WriteAllText($qualityFile,(@{keepGamePreset=[bool]$Eye4K}|ConvertTo-Json -Compress))
     if($Eye4K){
         [IO.File]::WriteAllText($request,'4096')
     }elseif(Test-Path -LiteralPath $request){
         if(([IO.File]::ReadAllText($request)).Trim() -ne '4096'){throw '无法识别现有 4K 配置文件。'}
         Remove-Item -LiteralPath $request
     }
-    if($Stereo -or $Eye4K){
-        $path=Join-Path $dir 'dd2vr_config.txt'
-        $pattern='(?m)^vr_mode[ \t]*=[ \t]*[^\r\n]+'
-        $text=[IO.File]::ReadAllText($path)
-        if([regex]::Matches($text,$pattern).Count -ne 1){throw 'VR 渲染模式配置缺失或重复。'}
-        $updated=[regex]::Replace($text,$pattern,'vr_mode = stereo')
-        if($updated -cne $text){
-            $temp="$path.$([guid]::NewGuid().ToString('N')).tmp"
-            try{[IO.File]::WriteAllText($temp,$updated);[IO.File]::Replace($temp,$path,[NullString]::Value)}
-            finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp}}
-        }
+    $path=Join-Path $dir 'dd2vr_config.txt'
+    $pattern='(?m)^vr_mode[ \t]*=[ \t]*[^\r\n]+'
+    $text=[IO.File]::ReadAllText($path)
+    if([regex]::Matches($text,$pattern).Count -ne 1){throw 'VR 渲染模式配置缺失或重复。'}
+    $updated=[regex]::Replace($text,$pattern,"vr_mode = $RenderMode")
+    if($updated -cne $text){
+        $temp="$path.$([guid]::NewGuid().ToString('N')).tmp"
+        try{[IO.File]::WriteAllText($temp,$updated);[IO.File]::Replace($temp,$path,[NullString]::Value)}
+        finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp}}
     }
 }
 
@@ -203,7 +206,7 @@ function Start-Profile {
         }
     }
     $present=@($reset|Where-Object {Test-Path -LiteralPath "$game\$_"})
-    $state=[ordered]@{inVR=[bool]$VR;eye4K=[bool]$Eye4K;dd2=$game;present=$present;files=@(Get-ProfileFiles $game)}
+    $state=[ordered]@{inVR=[bool]$VR;eye4K=[bool]$Eye4K;renderMode=$RenderMode;dd2=$game;present=$present;files=@(Get-ProfileFiles $game)}
     if(!$test -and (Get-ProfileHash "$game\DD2.exe") -ne '60666C7FAB078B3BB3F83C1D5784E599E0B2088A23D0199A7BB9A428C4BFF84A'){throw '游戏已更新，请重新核对版本。'}
     if($Mode -eq 'Check'){Write-Output '296 份联机文件、独立 REFramework 和启动器核验通过。';return}
     if($Mode -eq 'VerifyInstall'){
@@ -231,7 +234,7 @@ function Start-Profile {
             if($VR){
                 $request=Join-Path $game 'DD2VR\eye-4k.txt'
                 if((Test-Path -LiteralPath $request) -ne [bool]$Eye4K){throw '联机分辨率档位测试失败。'}
-                if(($Stereo -or $Eye4K) -and !(Select-String -LiteralPath "$game\DD2VR\dd2vr_config.txt" -Pattern '^vr_mode = stereo$' -Quiet)){throw '联机同帧双眼测试失败。'}
+                if(!(Select-String -LiteralPath "$game\DD2VR\dd2vr_config.txt" -Pattern "^vr_mode = $RenderMode$" -Quiet)){throw '联机渲染模式测试失败。'}
                 Write-Output $(if($Eye4K){'PASS 4K request and true stereo.'}else{'PASS standard resolution, 4K request absent.'})
             }
             if($VR){Write-Output 'PASS 296 co-op files, one framework, DD2VR and its ready plugin active together.'}
@@ -241,16 +244,15 @@ function Start-Profile {
             'test'|Set-Content "$game\ref_ui.ini"
         }else{
             if($VR){
-                Write-Output '当前为联机 VR 实验版。使用 PICO 互联连接，等进入游戏后再佩戴。请通过 DD2gether 开始联机。'
+                Write-Output '已选择同帧双眼。请用 PICO 互联连接电脑，在中文启动器中继续。'
                 Write-Output '保留本窗口到游戏和启动器都退出。不要使用启动器内的批量修复或禁用其他模组。'
             }else{Write-Output '当前为独立平面联机版。请通过联机启动器打开游戏，将此窗口保留至结束。'}
-            Write-Output '新档  Save Management → Create New Character。各自玩到营地创建主随从并存档，再回启动器。'
-            Write-Output '房主  Campaigns → Create a Campaign（仅首次） → Play → Host a Game → Create Lobby → 发送房间码 → Start Hosting'
-            Write-Output '好友  Play → Join a Game → 选自己的角色 → 粘贴房间码 → Join Game。双方等 Continue DD2gether。'
+            Write-Output '请在中文窗口选择角色。完成主随从后选择我来开房或加入好友。'
             Write-Output '续玩  沿用原房主、原战役和各自的角色。不要重新导入。'
             $startUTC=[DateTime]::UtcNow
             if($VR){. "$root\SessionReport.ps1"}
-            $app=Start-Process -FilePath "$launcher\DD2gether.exe" -WorkingDirectory $launcher -WindowStyle Normal -PassThru
+            $style=if($Background){'Minimized'}else{'Normal'}
+            $app=Start-Process -FilePath "$launcher\DD2gether.exe" -WorkingDirectory $launcher -WindowStyle $style -PassThru
             $app.WaitForExit()
             Start-Sleep -Seconds 3
             while(Get-Process DD2,DD2gether -ErrorAction SilentlyContinue){Start-Sleep -Seconds 2}

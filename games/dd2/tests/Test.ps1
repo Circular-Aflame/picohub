@@ -23,5 +23,15 @@ try{
     $clientLog=Read-VREvidence @() @('[quest_sync] status role=guest ready=true stage=guest_processing world=1 rx_packets=7','[quest_sync] Applied host dialogue: talk=1 result=3')
     $empty=Read-VREvidence @() @('link up (welcome received)','[quest_sync] status role=guest ready=true stage=guest_processing world=1 rx_packets=0')
     if(!$hostLog.Holo -or !$hostLog.QuestHost -or $hostLog.QuestReceived -or !$clientLog.QuestReceived -or !$clientLog.QuestApplied -or $empty.QuestReceived -or $empty.QuestApplied){throw 'Quest evidence mismatch'}
+    $scene=@()
+    foreach($time in '10.000','20.000','30.000'){
+        $scene+="[$time I] camera: mode stereo, game camera 3.7 m from the Arisen | eyes drawn: LRLRLRLRLRLRLRLR"
+        $scene+="[$time I] Twin14: complete pairs 450, refresh reuse 450, rejected 0"
+        $scene+="[$time I] xrhost: stats: 90.0 host fps | eye images L 900 R 900 centre 0, flat 0"
+    }
+    $scene+='upscaler: the game draws the scene at 1728 x 1728 and upscales to 2592 x 2592'
+    $report=Read-VREvidence $scene @()
+    if($report.PairRate -notmatch '^45 ' -or $report.Scene -ne '1728 x 1728 → 2592 x 2592' -or $report.StereoFault){throw 'Stereo report mismatch'}
+    'PASS gameplay rates count new eye pairs only'
     'PASS synthetic quest logs distinguish host, guest and relay only'
 }finally{$env:LOCALAPPDATA=$old}

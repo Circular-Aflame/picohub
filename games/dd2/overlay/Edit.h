@@ -30,7 +30,6 @@ inline float axis(int value){
     return value<0?-t*t:t*t;
 }
 struct Editor {
-    void (*switchRender)()=nullptr;
     Profile saved=load();
     State s{saved,-1,false};
     bool chord=false,drain=false,center=false;
@@ -130,7 +129,6 @@ struct Editor {
         }
         if(pressed || !neutral)idle=now;
         if(w==XINPUT_GAMEPAD_RIGHT_THUMB && (pressed&w) && neutral){
-            if(switchRender)switchRender();
             return true;
         }
         const WORD sequenceKeys=XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_Y;

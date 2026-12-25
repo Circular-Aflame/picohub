@@ -38,9 +38,11 @@ foreach($folder in 'reframework','lua','socket','mime'){Copy-Item -LiteralPath "
 Copy-Item "$loader\dinput8.dll","$work\dxgi.dll" -Destination $vr
 Copy-Item "$work\vr\mod\DD2VR" $vr -Recurse
 Copy-Item "$work\vr\mod\reframework\plugins" "$vr\reframework" -Recurse
+Copy-Item "$PSScriptRoot\SkipStartup.lua" "$vr\reframework\autorun\PicoHub_SkipStartup.lua"
 Copy-Item "$PSScriptRoot\settings.txt" "$vr\DD2VR\dd2vr_config.txt" -Force
 $null=New-Item "$vr\reframework\data" -ItemType Directory -Force
-'{"enabled":false,"kill_fade":false}'|Set-Content "$vr\reframework\data\see_through_menus.json" -Encoding ascii
+'{"keepGamePreset":false}' | Set-Content "$vr\reframework\data\PicoHub_Stereo41.json" -Encoding ascii
+'{"enabled":false,"kill_fade":false}' |Set-Content "$vr\reframework\data\see_through_menus.json" -Encoding ascii
 'REFrameworkConfig_MenuOpen=false','REFrameworkConfig_RememberMenuState=true',
  'Camera_Enabled=true','Camera_DisableVignette=true','Camera_GlobalFOVEnabled=false' |
  Set-Content "$vr\re2_fw_config.txt" -Encoding ascii
@@ -59,9 +61,9 @@ foreach($k in $graphics.Keys){
 [IO.File]::WriteAllText("$vr\config.ini",$ini)
 @{game=$Game;save=$Save;runtime=$Runtime;vrHash=(Get-FileHash "$vr\dxgi.dll").Hash}|ConvertTo-Json|Set-Content "$stage\install.json"
 Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickVR.cmd","$PSScriptRoot\QuickVR-4K.cmd" $stage
-foreach($mode in 'Play','Check','Restore','SelfTest','VerifyInstall'){
- $name=if($mode -eq 'Play'){'PlayVR'}else{$mode}
- '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$name.cmd" -Encoding ascii
+Copy-Item "$stage\QuickVR.cmd" "$stage\PlayVR.cmd"
+foreach($mode in 'Check','Restore','SelfTest','VerifyInstall'){
+ '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$mode.cmd" -Encoding ascii
 }
 & "$PSScriptRoot\appearance\Install.ps1" -Target $stage -Auto
 & "$stage\Profile.ps1" -Mode Check

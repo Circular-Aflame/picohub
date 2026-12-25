@@ -138,8 +138,8 @@ void DrawGuide(const layout::GuideFrame& f){
     key(30,340,335,rightPad?145:111,rightPad?(zh?"按杆 + A":"Click + A"):"View",profile.clear==2?(zh?"画面  舒适":"Comfort"):
         profile.clear==1?(zh?"画面  清晰":"Clear"):(zh?"画面  原版":"Original"),pale);
     char cinemaHint[110]{};
-    if(!msg && !rightPad)msg=g_set.vrMode==MODE_RECON?(zh?"深度重建  R3 切换同帧双眼":"R3  RECON > STEREO"):(zh?"同帧双眼  R3 切换深度重建":"R3  STEREO > RECON");
-    if(!msg && rightPad)msg=zh?"按杆+B 连拍   按杆+扳机 切换":"Click+B burst   Click+trigger mode";
+    if(!msg && !rightPad && !cam)msg=zh?"同帧双眼    View + Y 连拍":"Stereo    View + Y burst";
+    if(!msg && rightPad)msg=zh?"按杆+B 连拍":"Click+B burst";
     if(cam && !msg){
         snprintf(cinemaHint,sizeof cinemaHint,zh?"平面 %.1f 米  LT 拉近  RT 推远":"Screen %.1f m  LT near  RT far",profile.distance(screenDefault()));
         msg=cinemaHint;

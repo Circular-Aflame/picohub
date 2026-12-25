@@ -162,6 +162,16 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport,const sl::DLSSOptions& 
     }
     auto mapped=Mapped(viewport,pass);
     auto result=options(mapped,values);
+    if(result==sl::Result::eOk){
+        Guard guard;
+        static int mode[2]={-1,-1};
+        static uint32_t w[2]{},h[2]{};
+        auto i=pass.eye;
+        if(mode[i]!=int(values.mode)||w[i]!=values.outputWidth||h[i]!=values.outputHeight){
+            mode[i]=int(values.mode);w[i]=values.outputWidth;h[i]=values.outputHeight;
+            LOGI("Stereo41: DLSS eye %d preset %d output %ux%u",i,mode[i],w[i],h[i]);
+        }
+    }
     {Guard guard;Entry(pass).options=result==sl::Result::eOk;}
     if(result!=sl::Result::eOk)Fault("per-eye DLSS options rejected");
     return result;
@@ -245,7 +255,7 @@ bool Hook(void* target,void* detour,void** original){
 }
 bool Faulted(){return InterlockedCompareExchange(&failed,0,0)!=0;}
 void Fault(const char* reason){
-    if(!InterlockedExchange(&failed,1))LOGW("Stereo21 declined: %s; preserve the last complete picture and return to reconstruction",reason);
+    if(!InterlockedExchange(&failed,1))LOGW("Stereo21 declined: %s; stop publishing incomplete pairs and fall back to flat display",reason);
 }
 bool Prepare(){
     static bool attempted=false;
@@ -285,7 +295,7 @@ void NoteCopy(uint64_t seq,uint64_t fence){
     Guard guard;lastCopySeq=seq;lastCopyFence=fence;
 }
 void ReleaseInactive(){
-    if(!ready || g_set.vrMode==MODE_STEREO || !freeResources)return;
+    if(!ready || (g_set.vrMode==MODE_STEREO && !Faulted()) || !freeResources)return;
     bool release=false;
     {Guard guard;
       release=rightAllocated && lastRightEvaluation && lastCopySeq>=lastRightEvaluation && comp::g_copyFence &&
