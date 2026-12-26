@@ -5,6 +5,7 @@
 #include <cstring>
 #include "safetyhook.hpp"
 #include "log.h"
+#include "UiTick48.h"
 #include "scan.h"
 
 namespace {
@@ -28,7 +29,10 @@ void onSelection(SafetyHookContext& frame) noexcept {
         ++mismatches;
         return;
     }
-    const float mapped = y / scale;
+    // The native answer rows already have the correct vertical spacing.
+    // Fix the squashed horizontal axis while leaving their Y values alone.
+    // This runs before the two draw jobs and never moves a live GUI panel.
+    const float mapped = ui48::cursorY(y,scale,ui48::talking());
     if (!std::isfinite(mapped)) return;
     frame.xmm0.f32[0] = 1.f;
     frame.xmm6.f32[0] = mapped;

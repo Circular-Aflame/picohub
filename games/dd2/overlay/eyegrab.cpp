@@ -16,7 +16,9 @@ extern ID3D12Device* g_device;
 
 namespace eyegrab {
 namespace {
+struct Group;
 struct Capture {
+    Group* owner=nullptr;
     volatile LONG busy=0;
     UINT64 stride=0;
     ID3D12Resource* rb=nullptr;
@@ -31,8 +33,42 @@ struct Capture {
     bool submittedImage=false;
     SYSTEMTIME stamp{};
 };
-Capture sourceCapture;
-Capture xrCapture;
+// PNG encoding must not hold the next stereo pair hostage. Allow at most
+// three readbacks (under 1 GiB combined at the Space Pro profile), fall back
+// to one under memory pressure. Only the XR thread chooses or submits a slot.
+struct Group {
+    Capture source,finalEye;
+    volatile LONG inFlight=0,failed=0,reserved=0;
+};
+Group slots[3],*recording=nullptr;
+void Done(Capture& item,bool ok,bool keep=false){
+    auto& group=*item.owner;
+    if(!ok)InterlockedExchange(&group.failed,1);
+    if(!keep){
+        item.rb->Release();item.rb=nullptr;item.rbSize=0;
+        InterlockedExchange(&item.busy,0);
+    }
+    if(InterlockedDecrement(&group.inFlight)==0){
+        const bool success=InterlockedCompareExchange(&group.failed,0,0)==0;
+        layout::tell(success?layout::Hint::Photo:layout::Hint::PhotoFailed,3000);
+        LOGI("Space44: capture files finished success=%d",int(success));
+        InterlockedExchange(&group.reserved,0);
+    }
+}
+Group* FreeGroup(){
+    for(int i=0;i<3;++i){
+        auto& g=slots[i];
+        if(InterlockedCompareExchange(&g.reserved,0,0) || InterlockedCompareExchange(&g.inFlight,0,0) ||
+           InterlockedCompareExchange(&g.source.busy,0,0) ||
+           InterlockedCompareExchange(&g.finalEye.busy,0,0))continue;
+        if(i>0){
+            MEMORYSTATUSEX status{sizeof(MEMORYSTATUSEX)};
+            if(!GlobalMemoryStatusEx(&status) || status.ullAvailPhys<4096ull*1024*1024)return nullptr;
+        }
+        return &g;
+    }
+    return nullptr;
+}
 
 float PqToLinear(float e) {   // ST 2084 -> nits / 10000
     const float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
@@ -60,7 +96,7 @@ DWORD WINAPI Worker(LPVOID param) {
     capture.fence->Release();
     if(complete<capture.value || complete==UINT64_MAX){
         LOGE("stereo readback unavailable, disabled until restart");
-        if(!capture.submittedImage)layout::tell(layout::Hint::PhotoFailed,3200);
+        Done(capture,false,true);
         return 0;
     }
     bool ok = false;
@@ -101,10 +137,12 @@ DWORD WINAPI Worker(LPVOID param) {
         SYSTEMTIME t=capture.stamp;
         wchar_t name[80]; swprintf(name, 80, L"\\dd2vr_%ls_%04u%02u%02u_%02u%02u%02u_%03u.png", capture.submittedImage?L"XR_LR":L"LR", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
         std::wstring path = dir + name;
+        // Publish only closed, complete PNG files. No replace on collision.
+        std::wstring temp=path+L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetCurrentThreadId())+L".tmp";
         HRESULT ci = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         IWICImagingFactory* f = nullptr; IWICStream* st = nullptr; IWICBitmapEncoder* enc = nullptr; IWICBitmapFrameEncode* fr = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&f)) &&
-            SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+            SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(temp.c_str(), GENERIC_WRITE)) &&
             SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) &&
             SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetSize(capture.w, capture.h))) {
             WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
@@ -116,11 +154,12 @@ DWORD WINAPI Worker(LPVOID param) {
         if (st) st->Release();
         if (f) f->Release();
         if (SUCCEEDED(ci)) CoUninitialize();
+        if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
+        if(!ok)DeleteFileW(temp.c_str());
         if (ok) LOGI("screenshot: %ls (%u x %u%s)", path.c_str(), capture.w, capture.h, capture.cs == 12 ? ", HDR tone mapped" : "");
         else LOGE("screenshot: could not write %ls", path.c_str());
     } else LOGE("screenshot: readback failed");
-    if(!capture.submittedImage)layout::tell(ok?layout::Hint::Photo:layout::Hint::PhotoFailed,3000);
-    capture.rb->Release();capture.rb=nullptr;capture.rbSize=0;InterlockedExchange(&capture.busy,0);
+    Done(capture,ok);
     return 0;
 }
 }  // namespace
@@ -148,28 +187,47 @@ static bool RecordImage(Capture& capture, ID3D12GraphicsCommandList* l, ID3D12Re
     l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     dst.PlacedFootprint.Offset=capture.stride;src.pResource=right;l->CopyTextureRegion(&dst,0,0,0,&src,nullptr);capture.fmt=d.Format;capture.w=(UINT)d.Width*2; capture.h = d.Height; capture.cs = submittedImage?0:g_gameColorSpace;
     capture.submittedImage=submittedImage;capture.pending=true;
-    if(submittedImage)capture.stamp=sourceCapture.stamp;else GetLocalTime(&capture.stamp);
+    // A movie or pause frame has no source eye. It must never inherit
+    // the previous stereo capture's timestamp or overwrite its final eyes.
+    capture.owner=recording;
+    if(submittedImage && recording->source.pending)capture.stamp=recording->source.stamp;
+    else GetLocalTime(&capture.stamp);
     InterlockedExchange(&capture.busy, 1);
     return true;
 }
 bool Record(ID3D12GraphicsCommandList* l, ID3D12Resource* left, ID3D12Resource* right) {
-    return RecordImage(sourceCapture,l,left,right,false);
+    recording=FreeGroup();
+    if(!recording)return false;
+    InterlockedExchange(&recording->failed,0);
+    if(!RecordImage(recording->source,l,left,right,false)){recording=nullptr;return false;}
+    return true;
 }
 bool RecordSubmitted(ID3D12GraphicsCommandList* l, ID3D12Resource* left, ID3D12Resource* right) {
-    return RecordImage(xrCapture,l,left,right,true);
+    if(!recording){
+        recording=FreeGroup();if(!recording)return false;
+        InterlockedExchange(&recording->failed,0);
+    }
+    if(RecordImage(recording->finalEye,l,left,right,true))return true;
+    InterlockedExchange(&recording->failed,1);
+    if(!recording->source.pending)recording=nullptr;
+    return false;
 }
-bool Ready() {
-    return !InterlockedCompareExchange(&sourceCapture.busy,0,0) &&
-           !InterlockedCompareExchange(&xrCapture.busy,0,0);
-}
+bool Ready() {return !recording && FreeGroup()!=nullptr;}
 void Submitted(ID3D12Fence* f, UINT64 v) {
-    for(Capture* c:{&sourceCapture,&xrCapture}){
+    auto group=recording;recording=nullptr;
+    if(!group)return;
+    InterlockedExchange(&group->reserved,1);
+    InterlockedExchange(&group->inFlight,int(group->source.pending)+int(group->finalEye.pending));
+    for(Capture* c:{&group->source,&group->finalEye}){
         if(!c->pending)continue;
         c->pending=false;
         f->AddRef();c->fence=f;c->value=v;
         HANDLE thread=CreateThread(nullptr,0,Worker,c,0,nullptr);
         if(thread)CloseHandle(thread);
-        else LOGE("eye capture worker creation failed; capture disabled until restart");
+        else {
+            f->Release();Done(*c,false,true);
+            LOGE("eye capture worker unavailable; slot suspended until restart");
+        }
     }
 }
 } // namespace eyegrab

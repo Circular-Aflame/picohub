@@ -11,6 +11,8 @@
       "at": 9,
       "remove": 0,
       "insert": [
+        "#include \"PicoStart.h\"",
+        "namespace xr { bool WaitingForHead46(); }",
         "#include \"Cadence.h\""
       ]
     },
@@ -70,9 +72,10 @@
     },
     {
       "at": 183,
-      "remove": 0,
+      "remove": 1,
       "insert": [
-        "    if(rec.kind==FRAME_EYE && rec.mode==MODE_STEREO && !stereo::PassOK(rec.seq,rec.epoch,rec.eye))return;"
+        "    if(rec.kind==FRAME_EYE && rec.mode==MODE_STEREO && !stereo::PassOK(rec.seq,rec.epoch,rec.eye))return;",
+        "    if (!PicoStart::allowCopy(xr::Ready(),xr::WaitingForHead46(),rec.kind==FRAME_FLAT) || !InitGpu() || !q) return;"
       ]
     },
     {
@@ -476,13 +479,28 @@
         "    bool yes=active && GetTickCount64()-updated<250;",
         "    ReleaseSRWLockShared(&lock);return yes;",
         "}",
+        "// A tracked PICO controller is often idle while the user plays on Xbox.",
+        "// Select the guide from deliberate input before the two streams are merged.",
+        "static bool deliberate(const XINPUT_GAMEPAD& g){",
+        "    return g.wButtons || g.bLeftTrigger>75 || g.bRightTrigger>75 ||",
+        "           abs(int(g.sThumbLX))>12500 || abs(int(g.sThumbLY))>12500 ||",
+        "           abs(int(g.sThumbRX))>12500 || abs(int(g.sThumbRY))>12500;",
+        "}",
         "bool Merge(DWORD slot,XINPUT_STATE* out,DWORD result){",
-        "    if(slot!=0||!out)return false;",
+        "    if(!out)return false;",
+        "    const bool physical=result==ERROR_SUCCESS && deliberate(out->Gamepad);",
+        "    if(slot!=0){",
+        "        if(physical)InterlockedExchange(&layout::rightHandGuide,0);",
+        "        return false;",
+        "    }",
         "    AcquireSRWLockExclusive(&lock);",
         "    if(!active || GetTickCount64()-updated>=250){",
         "        combined[slot].valid=false;",
+        "        InterlockedExchange(&layout::rightHandGuide,0);",
         "        ReleaseSRWLockExclusive(&lock);return false;",
         "    }",
+        "    if(physical)InterlockedExchange(&layout::rightHandGuide,0);",
+        "    else if(result!=ERROR_SUCCESS || deliberate(latest))InterlockedExchange(&layout::rightHandGuide,1);",
         "    if(result!=ERROR_SUCCESS)ZeroMemory(out,sizeof *out);",
         "    auto& g=out->Gamepad;",
         "    g.wButtons|=latest.wButtons;",
@@ -507,6 +525,7 @@
         "",
         "#include \"Hold.h\"",
         "#include \"Edit.h\"",
+        "#include \"PadSlot44.h\"",
         "volatile LONG holoInput = -1;"
       ]
     },
@@ -626,6 +645,7 @@
         "    bool padVerified=false, padNeutral=false;",
         "    int lastSlot=-2;",
         "    ULONGLONG showPadAt=0;",
+        "    space44::PadSlot owner44;",
         "    bool titlePrompt=false;"
       ]
     },
@@ -648,6 +668,14 @@
       "at": 204,
       "remove": 0,
       "insert": [
+        "        if(havePad && focused && xr::Ready()){",
+        "            bool protectedView=panel::IsOpen() || layout::open() || InterlockedCompareExchange(&layout::blocked,-1,-1)>=0;",
+        "            if(owner44.choose(now,protectedView,padSlot,xs,ReadPadState)){",
+        "                LOGI(\"Space44: alternate controller active slot %u after neutral\",unsigned(padSlot));",
+        "                pad=PadBits(xs);",
+        "                lastSlot=int(padSlot);padNeutral=true;padVerified=false;",
+        "            }",
+        "        }else owner44={};",
         "        // Only report input after a neutral-to-active transition. Slot",
         "        // enumeration alone can also succeed for an idle Steam virtual pad.",
         "        const int slot=havePad?int(padSlot):-1;",
@@ -678,12 +706,13 @@
         "        }",
         "        // While editing, consume only the selected physical pad. The input",
         "        // thread always samples unmasked values from the original function.",
-        "        static bool pushed=false, turning=false;",
+        "        static bool pushed=false;",
         "        static layout::ZoomStick zoom;",
         "        const bool eligible=focused && havePad && !panel::IsOpen();",
         "        InterlockedExchange(&walkview::slot,eligible?LONG(padSlot):-1);",
+        "        InterlockedExchange(&walkview::stick,eligible ? walkview::packed(xs.Gamepad.sThumbLX,xs.Gamepad.sThumbLY):0);",
         "        if(editor.poll(eligible && xr::Ready(),havePad,padSlot,xs.Gamepad,now)){",
-        "            pushed=turning=false;",
+        "            pushed=false;",
         "            zoom.sample(false,0,0);",
         "            InterlockedExchange(&layout::zoomSlot,-1);InterlockedExchange(&layout::zoomHeld,0);",
         "            InterlockedExchange(&holoInput,eligible?0:-1);",
@@ -693,7 +722,6 @@
         "        }",
         "        pushed=eligible && HoloStick(xs.Gamepad.sThumbLX,xs.Gamepad.sThumbLY,pushed);",
         "        const long long rx=xs.Gamepad.sThumbRX, ry=xs.Gamepad.sThumbRY;",
-        "        const long long edge=turning?5500:8500;",
         "        const bool play=eligible && InterlockedCompareExchange(&layout::ready,0,0) &&",
         "                        (xs.Gamepad.bLeftTrigger<32 || xs.Gamepad.bRightTrigger>=32);",
         "        int click=zoom.sample(play,(int)rx,(int)ry,pushed || xs.Gamepad.bRightTrigger>=32 || (xs.Gamepad.wButtons & (XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)));",
@@ -701,9 +729,9 @@
         "        bool vertical=abs(zoom.gesture)==1;",
         "        InterlockedExchange(&layout::zoomHeld,vertical?1:0);",
         "        InterlockedExchange(&layout::zoomSlot,play && zoom.neutral?(LONG)padSlot:-1);",
-        "        turning=eligible && !vertical && (!play || !layout::ZoomStick::mask((int)rx,(int)ry)) && rx*rx>=edge*edge;",
+        "        const bool turning=zoom.ownsTurn();",
         "        const int shoulder=(xs.Gamepad.wButtons & (XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER))?4:0;",
-        "        InterlockedExchange(&holoInput,eligible ? ((pushed?1:0)|(turning?2:0)|(zoom.recall?8:0)|shoulder) : -1);"
+        "        InterlockedExchange(&holoInput,eligible ? ((pushed?1:0)|(turning?2:0)|(zoom.recall?8:0)|shoulder|((xs.Gamepad.wButtons & XINPUT_GAMEPAD_B)?16:0)) : -1);"
       ]
     }
   ],
@@ -885,6 +913,15 @@
       ]
     },
     {
+      "at": 180,
+      "remove": 3,
+      "insert": [
+        "        snprintf(a, sizeof a, \"%.1f %s  /  %.0f Hz\", g_statFps, g_statWhat, g_statHz);",
+        "        snprintf(b, sizeof b, \"XR %u x %u / eye\", g_statW, g_statH);",
+        "        bool ok = g_statHz <= 0 || g_statFps >= (strcmp(g_statWhat,\"pairs/s\")==0 ? g_statHz*.5f-.05f : g_statHz*.95f);"
+      ]
+    },
+    {
       "at": 489,
       "remove": 1,
       "insert": [
@@ -904,10 +941,14 @@
         "        // Lower texture area is a sprite atlas. Draw each tile on its own",
         "        // plane in XR, not at the distance of the settings strip.",
         "        if(id>=0)for(int i=1;i<layout::Count;i++){",
-        "            float x=layout::tileSize*((i-1)%4+.5f),y=layout::strip+layout::tileSize*((i-1)/4+.5f);",
+        "            float x=layout::tileSize*((i-1)%5+.5f),y=layout::strip+layout::tileSize*((i-1)/5+.5f);",
         "            auto ink=i==id?gold:IM_COL32(184,219,234,202);",
         "            float t=i==id?5.f:2.5f;",
-        "            if(i==layout::Map){",
+        "            if(i==layout::TargetRing){",
+        "                d->AddCircle({x,y-34},55,ink,64,t);",
+        "                d->AddCircleFilled({x,y-34},4,ink);",
+        "                y+=29.f;",
+        "            }else if(i==layout::Map){",
         "                d->AddCircle({x,y},112,ink,64,t);",
         "                d->AddTriangleFilled({x,y-40},{x-19,y+4},{x+19,y+4},ink);",
         "                d->AddText(g_fontBody,32,{x-12,y-99},ink,\"N\");",
@@ -924,8 +965,11 @@
         "            const char* name=titleOf(i);auto face=helpFace?helpFace:g_fontTitle;",
         "            if(i==layout::Dialogue || i==layout::Interact)y-=103.f;",
         "            float w=face->CalcTextSizeA(39,1000,0,name).x;",
+        "            // A preview name must fit the tile even for long translations.",
+        "            const float sz=39.f*std::min(1.f,228.f/std::max(w,1.f));",
+        "            w=face->CalcTextSizeA(sz,1000,0,name).x;",
         "            d->AddRectFilled({x-w/2-9,y+1},{x+w/2+9,y+49},IM_COL32(13,19,25,209),7);",
-        "            d->AddText(face,39,{x-w/2,y+4},ink,name);",
+        "            d->AddText(face,sz,{x-w/2,y+4},ink,name);",
         "        }",
         "    }else if(g_open) DrawPanel(status);"
       ]
@@ -945,6 +989,10 @@
       "insert": [
         "#include \"StereoStreamline.h\"",
         "#include \"Layout.h\"",
+        "#include \"HudPolicy44.h\"",
+        "#include \"Phase48.h\"",
+        "#include \"TalkRig49.h\"",
+        "bool VrSecondEyePass();",
         "bool VrDirectorActive();",
         "bool VrLayoutFrame(const float canvas[2],Mat4* world,int group,const layout::Tag* target,const layout::Widget* widget);"
       ]
@@ -1060,7 +1108,7 @@
         "    if(!get || !ch) return -1;",
         "    return tdb::Call<bool>(get,ch)?1:0;",
         "}",
-        "static bool TransformYaw(void* tr,float* yaw) {",
+        "static bool TransformYaw(void* tr,float* yaw,bool rig=false) {",
         "    Quat q;"
       ]
     },
@@ -1068,6 +1116,12 @@
       "at": 360,
       "remove": 0,
       "insert": [
+        "    // On a monster the character can face straight up or down.",
+        "    // Its projected local right remains a horizontal heading reference.",
+        "    if(rig && fx*fx+fz*fz<.01f){",
+        "        const float rx=1.f-2.f*(q.y*q.y+q.z*q.z), rz=2.f*(q.x*q.z-q.y*q.w);",
+        "        if(rx*rx+rz*rz>.90f){fx=-rz;fz=rx;}",
+        "    }",
         "    if(!(fx*fx+fz*fz>.0001f) || !std::isfinite(fx) || !std::isfinite(fz))return false;"
       ]
     },
@@ -1078,7 +1132,7 @@
         "bool PlayerOrigin(Vec3* p,float* yaw) {",
         "    void* tr=ArisenTransform();",
         "    if(!GetTransformPosition(tr,p) || !std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z))return false;",
-        "    TransformYaw(tr,yaw);",
+        "    TransformYaw(tr,yaw,true);",
         "    return true;",
         "}",
         "bool ArisenYaw(float* yaw) {return TransformYaw(ArisenTransform(),yaw);}"
@@ -1150,10 +1204,9 @@
         "    static void* getEnabled=tdb::FindMethod(\"via.render.RenderConfig\",\"get_LensFlareEnable\",true);",
         "    static void* setEnabled=tdb::FindMethod(\"via.render.RenderConfig\",\"set_LensFlareEnable\",true);",
         "    static void* changed=nullptr;",
-        "    static ULONGLONG nextCheck=0;",
-        "    const auto now=GetTickCount64();",
-        "    if(!getConfig || !getEnabled || !setEnabled || (!vr && !changed) || (vr && now<nextCheck))return;",
-        "    nextCheck=vr?now+250:0;",
+        "    // The game can restore its graphics configuration during loading.",
+        "    // Check immediately before each eye, including the second render pass.",
+        "    if(!getConfig || !getEnabled || !setEnabled || (!vr && !changed))return;",
         "    void* renderer=tdb::NativeSingleton(\"via.render.Renderer\");",
         "    void* config=renderer?tdb::Call<void*>(getConfig,renderer):nullptr;",
         "    if(!config || !scan::Readable(config,0x10))return;",
@@ -1163,6 +1216,8 @@
         "        tdb::Call<void*>(setEnabled,config,false);",
         "        if(!tdb::Call<bool>(getEnabled,config)){",
         "            changed=config;",
+        "            static int applied=0;",
+        "            if(++applied<=6 || applied%1200==0)LOGI(\"Space43: render lens flare blocked %d\",applied);",
         "            LOG_ONCE(\"Clarity39: VR lens flare true -> false verified\");",
         "        }",
         "    }else if(!vr && changed){",
@@ -1170,8 +1225,39 @@
         "        changed=nullptr;",
         "    }",
         "}",
+        "// The weather controller writes WaveOpticalLensFlare separately from",
+        "// RenderConfig. Suppress only camera lens artifacts, not sky lights, sun",
+        "// direction, light shafts, bloom, shadows or spell particle emitters.",
+        "void CameraLens43(void* cam,bool live){",
+        "    VrLensFlare39(live);",
+        "    if(!cam || tdb::Version()!=83)return;",
+        "    struct Filter{",
+        "        const char* name;void* get;void* set;void* changed;unsigned calls;bool seen;",
+        "        Filter(const char* n):name(n),get(tdb::FindMethod(n,\"get_Enabled\",true)),",
+        "            set(tdb::FindMethod(n,\"set_Enabled\",true)),changed(nullptr),calls(0),seen(false){}",
+        "    };",
+        "    static Filter filters[]={Filter(\"via.render.WaveOpticalLensFlare\"),",
+        "        Filter(\"via.render.LensFlare\"),Filter(\"via.render.RayTraceLensFlare\")};",
+        "    for(auto& f:filters){",
+        "        if(!f.get||!f.set||(!live&&!f.changed))continue;",
+        "        // Resolve the current component, don't call through a stale scene object.",
+        "        auto comp=FindComponent(cam,f.name);",
+        "        if(!comp)continue;",
+        "        bool on=tdb::Call<bool>(f.get,comp);",
+        "        if(!f.seen){LOGI(\"Space43: camera %s enabled=%d\",f.name,int(on));f.seen=true;}",
+        "        if(live && on){",
+        "            tdb::Call<void*>(f.set,comp,false);",
+        "            if(!tdb::Call<bool>(f.get,comp)){",
+        "                f.changed=comp;",
+        "                if(++f.calls<=3 || f.calls%1200==0)LOGI(\"Space43: blocked camera %s count=%u\",f.name,f.calls);",
+        "            }",
+        "        }else if(!live && comp==f.changed){",
+        "            if(!on)tdb::Call<void*>(f.set,comp,true);",
+        "            f.changed=nullptr;",
+        "        }",
+        "    }",
+        "}",
         "void StereoLens37(bool vr) {",
-        "    VrLensFlare39(vr);",
         "    static void* getRC=tdb::FindMethod(\"via.render.Renderer\",\"get_RenderConfig\",true);",
         "    static void* getCA=tdb::FindMethod(\"via.render.RenderConfig\",\"get_ChromaticAberration\",true);",
         "    static void* setCA=tdb::FindMethod(\"via.render.RenderConfig\",\"set_ChromaticAberration\",true);",
@@ -1314,7 +1400,7 @@
         "    return p && tdb::IsA(p,type)?p:nullptr;",
         "}",
         "bool UiPoint(void* panel,Vec3& p){",
-        "    static auto get=tdb::FindMethod(\"via.gui.TransformObject\",\"get_GlobalPosition\",true);",
+        "    auto get=panel?tdb::FindMethodOf(panel,\"get_GlobalPosition\"):nullptr;",
         "    if(!get || !panel)return false;",
         "    V4 a{};tdb::CallOut(get,&a,panel);",
         "    p={a.x,a.y,a.z};",
@@ -1328,8 +1414,6 @@
         "    tag.v=(1.f-2.f*p.y/canvas[1])*canvas[0]/canvas[1];",
         "    return fabsf(tag.u)<2.5f && fabsf(tag.v)<2.5f;",
         "}",
-        "bool DirectRing(const std::string& name){return name==\"ui020801\" || name==\"ui020806\";}",
-        "bool ActorHud(const std::string& name){return name==\"ui022601\" || name==\"ui020601\" || DirectRing(name) || name==\"ui020802\";}",
         "bool ReadRing(const HudElem& e,const float* canvas,layout::Tag& tag){",
         "    if(tdb::Version()!=83)return false;",
         "    const bool older=e.name==\"ui020801\";",
@@ -1362,22 +1446,15 @@
         "    bool head=JointPos(Reference(ctrl,112,\"via.Joint\"),&joint) && Len(joint-anchor)<1.5f;",
         "    // Keep the enemy's native head clearance but correct stale horizontal displacement.",
         "    tag.anchor=head?Vec3{joint.x,joint.y+(pawn?.34f:std::max(.12f,anchor.y-joint.y)),joint.z}:anchor;",
-        "    static volatile LONG reports=0;",
-        "    if((InterlockedIncrement(&reports)%91)==1 && reports<3000){",
-        "        Vec3 b{},n{},j{};",
-        "        Vec3 p{};UiPoint(panel,p);UiPoint(Reference(ui,pawn?304:296,\"via.gui.Panel\"),b);",
-        "        if(pawn)UiPoint(Reference(ui,312,\"via.gui.MaterialText\"),n);",
-        "        JointPos(Reference(ctrl,112,\"via.Joint\"),&j);",
-        "        LOGI(\"Spatial: tag pawn=%d global %.1f %.1f control %.1f %.1f text %.1f %.1f head offset %.2f %.2f %.2f\",",
-        "            pawn,p.x,p.y,b.x,b.y,n.x,n.y,anchor.x-j.x,anchor.y-j.y,anchor.z-j.z);",
-        "    }",
         "    return true;",
         "}",
         "// These are screen-space panels. Their native positions already depend on",
         "// the eye. Remove that translation once before placing them in the room.",
-        "bool ReadWidget(void* tr,void* view,bool prompt,const float* canvas,layout::Widget& widget){",
+        "bool ReadWidget(void* tr,void* view,const std::string& name,const float* canvas,layout::Widget& widget){",
         "    if(tdb::Version()!=83)return false;",
-        "    void* ui=FindComponent(tr,prompt?\"app.ui021301\":\"app.ui022901\");",
+        "    const bool prompt=name==\"ui021301\";",
+        "    const bool item=name==\"ui020701\";",
+        "    void* ui=FindComponent(tr,prompt?\"app.ui021301\":item?\"app.ui020701\":\"app.ui022901\");",
         "    if(!ui || !view || Reference(ui,104,\"via.gui.View\")!=view)return false;",
         "    static auto visible=tdb::FindMethod(\"via.gui.PlayObject\",\"get_ActualVisible\",true);",
         "    auto locate=[&](void* panel){",
@@ -1386,6 +1463,9 @@
         "               UiPoint(panel,p) && widget.locate(canvas,p,prompt);",
         "    };",
         "    if(prompt)return locate(Reference(ui,320,\"via.gui.Panel\")) || locate(Reference(ui,368,\"via.gui.Panel\"));",
+        "    // Item, NPC-name and pickup controls use this common root. Their own",
+        "    // local offsets must remain together when centering the interaction.",
+        "    if(item)return locate(Reference(ui,376,\"via.gui.Panel\")) || locate(Reference(ui,304,\"via.gui.Panel\"));",
         "    if(!M.arrLength || !M.arrValue || !scan::Readable(ui,304))return false;",
         "    auto list=Rd<void*>((uintptr_t)ui+296);",
         "    if(!list || !scan::Readable(list,28))return false;",
@@ -1408,26 +1488,24 @@
       "at": 839,
       "remove": 1,
       "insert": [
-        "    int group=-1;",
+        "    // Camera hold readiness is not a HUD state. It goes false while",
+        "    // aiming or during a director shot, even when gameplay UI is visible.",
+        "    const bool paused=g_pausedHint!=0;",
+        "    int group=hud44::route(n,paused);",
         "    layout::Tag target{}; bool plate=false;",
         "    layout::Widget widget{};bool hasWidget=false;",
-        "    if(!g_pausedHint && ActorHud(n)){",
+        "    if(layout::plate(group)){",
         "        if(!H.getDepth || !H.setDepth)return false;",
-        "        if(magic){group=layout::TargetRing;target=*magic;plate=true;}",
-        "        else if(DirectRing(n)){group=layout::TargetRing;plate=ReadRing(e,canvas,target);}",
-        "        else if(n!=\"ui020802\"){",
-        "            group=n==\"ui022601\"?layout::Pawn:layout::Enemy;",
-        "            plate=ReadTag(tr,view,group==layout::Pawn,canvas,target);",
-        "        }",
+        "        if(magic){target=*magic;plate=true;}",
+        "        else if(group!=layout::TargetRing)plate=ReadTag(tr,view,group==layout::Pawn,canvas,target);",
+        "        else if(n!=\"ui020802\")plate=ReadRing(e,canvas,target);",
         "        if(!plate)return false;",
         "    }else if(n==\"ui021101\"){",
         "        // Subtitle-only canvas. This stays near the viewer in live cutscenes too.",
-        "        group=layout::Dialogue;",
         "        widget=layout::Widget{-.165f,-.80f,-.050f};",
         "        hasWidget=true;",
-        "    }else if(!g_pausedHint && InterlockedCompareExchange(&layout::ready,0,0)){",
-        "        if(n==\"ui020301\"){",
-        "            group=layout::Map;",
+        "    }else if(!paused){",
+        "        if(group==layout::Map){",
         "            static volatile LONG shown=0;",
         "            if((InterlockedIncrement(&shown)%120)==2 && shown<1700){",
         "                void* ui=FindComponent(tr,\"app.ui020301\");Vec3 a{},b{},c{};",
@@ -1437,25 +1515,23 @@
         "                LOGI(\"Spatial map: mask %.1f %.1f player %.1f %.1f root %.1f %.1f\",a.x,a.y,b.x,b.y,c.x,c.y);",
         "            }",
         "        }",
-        "        else if(n==\"ui010201\")group=layout::Skills;",
-        "        else if(n==\"ui020401\")group=layout::Orders;",
-        "        else if(n==\"ui022901\" || n==\"ui021301\"){",
-        "            bool prompt=n==\"ui021301\";",
-        "            group=prompt?layout::Interact:layout::Dialogue;",
+        "        else if(group==layout::Dialogue || group==layout::Interact){",
+        "            const bool prompt=group==layout::Interact;",
+        "            const bool item=n==\"ui020701\";",
         "            hasWidget=true;",
-        "            widget=layout::Widget{0,layout::pivotY(group),prompt?0.f:.095f};",
-        "            bool found=ReadWidget(tr,view,prompt,canvas,widget);",
-        "            static volatile LONG hits[4]{};",
-        "            auto hit=InterlockedIncrement(&hits[(prompt?2:0)+int(found)]);",
+        "            widget=layout::Widget{0,layout::pivotY(group),item?-.095f:prompt?0.f:.095f};",
+        "            bool found=ReadWidget(tr,view,n,canvas,widget);",
+        "            if(n==\"ui021301\" && found)talk49::prompt();",
+        "            const bool anchorHeld48=ui48::reuse(VrSecondEyePass()?1:0,item?2:prompt?1:0,found,widget);",
+        "            // Unverified game versions or an unreadable item root retain",
+        "            // their native on-screen position on the previous visor canvas.",
+        "            if(item && !found && !anchorHeld48){group=hud44::Visor;hasWidget=false;}",
+        "            static volatile LONG hits[6]{};",
+        "            auto hit=InterlockedIncrement(&hits[(item?4:prompt?2:0)+int(found)]);",
         "            if(hit<=4 || (found && hit%300==0 && hit<=3000))",
         "                LOGI(\"Focus: %s measured=%d pivot %.4f %.4f\",n.c_str(),found,widget.u,widget.v);",
         "        }",
-        "        else if(layout::statusHud(n))group=layout::Other;",
         "    }",
-        "    // The menu frame and its highlight can use different backing sizes.",
-        "    // Keep the source dimensions for pixel conversion but share one aspect.",
-        "    if(group==-1 && !g_pausedHint && n==\"ui020501\")group=-3;",
-        "    if(group==-1 && !g_pausedHint && n.rfind(\"ui02\",0)==0)group=-2;",
         "    if (!VrLayoutFrame(canvas,&w,group,plate?&target:nullptr,hasWidget?&widget:nullptr)) { InterlockedIncrement(&c_hudScreen); return false; }"
       ]
     },
@@ -1473,8 +1549,19 @@
       "at": 844,
       "remove": 1,
       "insert": [
-        "    tdb::Call<void*>(H.setOverlay, view, !plate);",
+        "    tdb::Call<void*>(H.setOverlay, view, true); // Keep the game's HUD pass and the actor's binocular world position.",
         "    if(depth)tdb::Call<void*>(H.setDepth,view,plate);  // world markers share the scene depth; subtitles and HUD are overlays"
+      ]
+    },
+    {
+      "at": 846,
+      "remove": 0,
+      "insert": [
+        "    if(plate && depth){",
+        "        static volatile LONG spatial49=0;",
+        "        const LONG i=InterlockedIncrement(&spatial49);",
+        "        if(i<=6 || i%1000==0) LOGI(\"Still49: spatial element %s count %ld eye %d overlay %d depth %d\",n.c_str(),i,int(VrSecondEyePass()),int(tdb::Call<bool>(H.getOverlay,view)),int(tdb::Call<bool>(H.getDepth,view)));",
+        "    }"
       ]
     },
     {
@@ -1559,6 +1646,7 @@
         "    return result;",
         "}",
         "",
+        "#include \"Read47.h\"",
         "struct SubtitleShadow {",
         "    void* text=nullptr;",
         "    bool enabled=false;",
@@ -1596,22 +1684,41 @@
     },
     {
       "at": 865,
-      "remove": 1,
+      "remove": 2,
       "insert": [
         "    bool hud = (vr || g_lookCount || PickerActive()) && HudClassify(element, &e);",
         "    if(!vr && !hud && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
         "        HudElem sub{};",
         "        if(HudClassify(element,&sub) && sub.name==\"ui021101\") e=sub;",
         "    }",
-        "    if(hud && g_set.flatPauseMenus && e.name==\"ui011601\") InterlockedExchange64(&lastPicker,GetTickCount64());   // out of VR only to put a changed colour back"
-      ]
-    },
-    {
-      "at": 867,
-      "remove": 0,
-      "insert": [
-        "    if(vr && hud && !menu && !g_set.safeMode && e.name==\"ui012203\" && VrDirectorActive() && tdb::Version()==83){",
-        "        LOG_ONCE(\"Cinema36: suppress ui012203 in live VR cutscenes only\");",
+        "    bool warm49=false;",
+        "    if(vr && hud && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
+        "        const bool answer=e.name==\"ui01310301\" && ui48::talking();",
+        "        const bool prompt=e.name==\"ui021301\" && ui48::snapshot().scene==ui48::Scene::World;",
+        "        warm49=(answer || prompt) && ui48::firstDraw(answer);",
+        "    }",
+        "    if(hud && g_set.flatPauseMenus && e.name==\"ui011601\") InterlockedExchange64(&lastPicker,GetTickCount64());   // out of VR only to put a changed colour back",
+        "    bool menu = g_pausedHint!=0;",
+        "    // Only the screen-edge health vignette. The HP bar and danger audio",
+        "    // are separate from this draw. Leave cutscene fades and flat UI alone.",
+        "    if(hud && hud44::omit(e.name,vr,g_set.safeMode,tdb::Version(),e.name==\"ui012203\" && VrDirectorActive())){",
+        "        if(e.name==\"ui022401\"){",
+        "            LOG_ONCE(\"Space43: omitted PnlCritical draw in VR; ui020901 retained\");",
+        "            // Hidden views also draw. A short request pulse can be consumed",
+        "            // before the draw. Include the active critical animation and HP.",
+        "            static volatile LONG criticalCount=0,confirmed=0;",
+        "            if(!confirmed && (InterlockedIncrement(&criticalCount)%20)==1){",
+        "                auto ui=FindComponent(e.tr,\"app.ui022401\");",
+        "                if(ui && Reference(ui,104,\"via.gui.View\")==e.view && scan::Readable(ui,301) &&",
+        "                   (Rd<unsigned char>((uintptr_t)ui+300)==1 ||",
+        "                    (Rd<int>((uintptr_t)ui+288)==2 && Rd<unsigned char>((uintptr_t)ui+297)==1 &&",
+        "                    Rd<float>((uintptr_t)ui+292)>0.f && Rd<float>((uintptr_t)ui+292)<.4f)) &&",
+        "                    !InterlockedExchange(&confirmed,1))",
+        "                    LOGI(\"Space45: critical overlay active and omitted; HP %.3f\",Rd<float>((uintptr_t)ui+292));",
+        "            }",
+        "        }else{",
+        "            LOG_ONCE(\"Cinema36: suppress ui012203 in live VR cutscenes only\");",
+        "        }",
         "        InterlockedDecrement(&g_guiInFlight);return nullptr;",
         "    }"
       ]
@@ -1621,15 +1728,23 @@
       "remove": 2,
       "insert": [
         "        const bool preview=layout::open() && !menu;",
-        "        if (vr && g_set.hideHud && !menu && !preview) { InterlockedIncrement(&c_hudHidden); InterlockedDecrement(&g_guiInFlight); return nullptr; }",
-        "        bool look = vr && !preview && !(menu && g_set.hudFullInMenus);"
+        "        const bool menuView=menu || hud44::selection(e.name);",
+        "        if (vr && g_set.hideHud && !menuView && !preview) { InterlockedIncrement(&c_hudHidden); InterlockedDecrement(&g_guiInFlight); return nullptr; }",
+        "        bool look = vr && !preview && !(menuView && g_set.hudFullInMenus);"
       ]
     },
     {
       "at": 876,
       "remove": 1,
       "insert": [
-        "    const bool actor=vr && hud && !menu && ActorHud(e.name);",
+        "    if(vr && hud && e.name.rfind(\"ui0208\",0)==0){",
+        "        static volatile LONG seen43=0;",
+        "        if(e.name.size()==8 && e.name[7]>='1' && e.name[7]<='6'){",
+        "            LONG bit=1<<(e.name[7]-'1');",
+        "            if(!(InterlockedOr(&seen43,bit)&bit))LOGI(\"Space43: aiming UI %s before placement\",e.name.c_str());",
+        "        }",
+        "    }",
+        "    const bool actor=vr && hud && !menu && hud44::actor(e.name)!=hud44::Shared;",
         "    if(actor && e.name==\"ui020802\" && !(HudLayerOn() && HudLayerActive())){",
         "        t_inGuiDraw++;",
         "        auto result=DrawMagicRings(element,ctx,e);",
@@ -1649,30 +1764,24 @@
       "at": 878,
       "remove": 0,
       "insert": [
-        "    // TDB83 app.ui021101: BG is separate from OriginalPnl and OriginalText.",
-        "    // Scope alpha to this draw only, including the flat cinematic path.",
-        "    void* bg=nullptr; Rgba original{},masked{};",
+        "    ScopedPanel47 scoped;",
         "    SubtitleShadow shadows[16]{};",
         "    int lines=0;",
-        "    static void *get=nullptr,*set=nullptr;",
-        "    if(e.name==\"ui021101\" && g_set.xrOutput && !g_set.safeMode && tdb::Version()==83){",
+        "    const bool read47=g_set.xrOutput && !g_set.safeMode && tdb::Version()==83;",
+        "    // Dialogue cursor and answer backgrounds stay on the native shared canvas.",
+        "    if(read47 && e.name==\"ui021101\"){",
         "        auto ui=FindComponent(e.tr,\"app.ui021101\");",
         "        if(ui && Reference(ui,104,\"via.gui.View\")==e.view){",
-        "            const bool shadow=AddSubtitleShadow(Reference(ui,296,\"via.gui.Text\"),shadows[lines]);",
-        "            if(shadow)lines++;",
-        "            auto panel=Reference(ui,304,\"via.gui.Panel\");",
-        "            if(panel && panel!=Reference(ui,288,\"via.gui.Panel\")){",
-        "                if(!get)get=tdb::FindMethodOf(panel,\"get_ColorScale\");",
-        "                if(!set)set=tdb::FindMethodOf(panel,\"set_ColorScale\");",
-        "                if(get && set){",
-        "                    tdb::CallOut(get,&original,panel);",
-        "                    if(original.a>0 && original.a<=1.f){",
-        "                        masked=original;masked.a=shadow?0.f:original.a*.18f;",
-        "                        bg=panel;tdb::Call<void*>(set,bg,&masked);",
-        "                        LOG_ONCE(\"Comfort15: ui021101 BG masked\");",
-        "                    }",
-        "                }",
-        "            }",
+        "            if(AddSubtitleShadow(Reference(ui,296,\"via.gui.Text\"),shadows[lines]))lines++;",
+        "            auto backdrop=Reference(ui,304,\"via.gui.Panel\");",
+        "            if(backdrop && backdrop!=Reference(ui,288,\"via.gui.Panel\"))ScopeDialogue47(ui,backdrop,scoped);",
+        "        }",
+        "    }else if(vr && hud && !menu && e.name==\"ui012301\" && !g_set.safeMode && tdb::Version()==83){",
+        "        auto ui=FindComponent(e.tr,\"app.ui012301\");",
+        "        if(ui && Reference(ui,104,\"via.gui.View\")==e.view &&",
+        "           AddSubtitleShadow(Reference(ui,296,\"via.gui.Text\"),shadows[lines])){",
+        "            lines++;",
+        "            LOG_ONCE(\"Space44: tutorial guide glyph shadow applied\");",
         "        }",
         "    }else if(vr && e.name==\"ui022901\" && !g_set.safeMode && tdb::Version()==83 && M.arrLength && M.arrValue){",
         "        auto ui=FindComponent(e.tr,\"app.ui022901\");",
@@ -1689,6 +1798,15 @@
         "                }",
         "            }",
         "        }",
+        "    }",
+        "    // Native draw advances the panel layout. Skipping it would just push",
+        "    // the uninitialized positions into the next pair. Hide only its ink.",
+        "    Rgba original49{};",
+        "    const bool blank49=warm49 && mod && ColorMethods(e.view);",
+        "    if(blank49){",
+        "        tdb::CallOut(g_getColor,&original49,e.view);",
+        "        Rgba clear=original49;clear.a=0.f;",
+        "        tdb::Call<void*>(g_setColor,e.view,&clear);",
         "    }"
       ]
     },
@@ -1696,11 +1814,9 @@
       "at": 879,
       "remove": 0,
       "insert": [
+        "    if(blank49)tdb::Call<void*>(g_setColor,e.view,&original49);",
         "    for(int i=lines-1;i>=0;i--)RestoreSubtitleShadow(shadows[i]);",
-        "    if(bg){",
-        "        Rgba check{};tdb::CallOut(get,&check,bg);",
-        "        if(SameRgba(check,masked))tdb::Call<void*>(set,bg,&original);",
-        "    }"
+        "    scoped.reset();"
       ]
     },
     {
@@ -1941,6 +2057,15 @@
       ]
     },
     {
+      "at": 108,
+      "remove": 4,
+      "insert": [
+        "    C(\"foveated\", \"View\", \"Performance\", \"Space Pro crop-only shading\",",
+        "      \"Experimental. Low applies 2x2 shading only beyond each cropped view on the measured Space Pro optics. Off disables it.\",",
+        "      &s.foveated, { \"off\", \"low\" });"
+      ]
+    },
+    {
       "at": 217,
       "remove": 5,
       "insert": []
@@ -2047,7 +2172,7 @@
       "at": 16,
       "remove": 0,
       "insert": [
-        "namespace re { void StereoLens37(bool vr); }"
+        "namespace re { void StereoLens37(bool vr); void CameraLens43(void*,bool); }"
       ]
     },
     {
@@ -2064,6 +2189,8 @@
       "remove": 0,
       "insert": [
         "#include \"Hold.h\"",
+        "#include \"Phase48.h\"",
+        "#include \"TalkRig49.h\"",
         "#include \"HudOcclusion.h\"",
         "void InstallMenuHighlight(); void MenuReport(); void MenuTarget(unsigned,unsigned,bool);",
         "extern volatile LONG picoStartupWaiting;",
@@ -2085,6 +2212,7 @@
       "at": 38,
       "remove": 1,
       "insert": [
+        "    bool talkHeld=false;Mat4 talkPose{};",
         "    bool director=false; bool baseValid; Mat4 base;        // base camera world for this pass (pair)"
       ]
     },
@@ -2100,6 +2228,19 @@
       "remove": 0,
       "insert": [
         "bool UseStereoUnion() { return g_activeMode==MODE_STEREO && g_set.vrMode==MODE_STEREO && !g_set.safeMode; }"
+      ]
+    },
+    {
+      "at": 99,
+      "remove": 0,
+      "insert": [
+        "    // 2592/4096 belongs to the 4K presentation profile. If OpenXR caps it",
+        "    // lower, retain the 2592 scene budget instead of multiplying down twice.",
+        "    if(g_activeMode==MODE_STEREO && fabsf(g_set.renderScale-0.6328125f)<.000001f &&",
+        "       rw==rh && rw<4096 && rw>0 && g_set.cullMargin==1.f){",
+        "        s=std::min(1.f,2592.f/float(rw));",
+        "        LOG_ONCE(\"Space44: smaller square runtime, preserving up to 2592 scene pixels\");",
+        "    }"
       ]
     },
     {
@@ -2140,25 +2281,64 @@
       ]
     },
     {
+      "at": 345,
+      "remove": 0,
+      "insert": [
+        "    if(g_mainInGap && ui48::phase.gameplay(true,g_activeMode==MODE_STEREO,re::InGuiDraw(),layers::InShadow(),false))return r;"
+      ]
+    },
+    {
       "at": 351,
       "remove": 1,
       "insert": [
         "            const Mat4 nativeWorld=RigidInverse(V);",
-        "            g_fs.base = g_fs.director ? nativeWorld : ComputeBase(nativeWorld);",
-        "            if (!g_fs.director && !g_fpActive && !g_set.firstPerson && !(g_activeMode==MODE_STEREO && g_fs.eye==1)) observer.apply(g_fs.base);",
-        "            if(!(g_activeMode==MODE_STEREO && g_fs.eye==1) && observer.active && observer.rigValid && observer.hasRoot && !g_fpActive && !g_set.firstPerson){",
+        "            if(g_fs.talkHeld)g_fs.base=g_fs.talkPose;",
+        "            else g_fs.base = g_fs.director ? nativeWorld : ComputeBase(nativeWorld);",
+        "            if (!g_fs.talkHeld && !g_fs.director && !g_fpActive && !g_set.firstPerson && !(g_activeMode==MODE_STEREO && g_fs.eye==1)) observer.apply(g_fs.base);",
+        "            if(!(g_activeMode==MODE_STEREO && g_fs.eye==1) && !g_fs.talkHeld && observer.active && observer.rigValid && observer.hasRoot && !g_fpActive && !g_set.firstPerson){",
         "                const Mat4 center=Mul(g_fs.base,EyeInBase(2));",
-        "                InterlockedExchange(&walkview::angle,walkview::delta(Col(nativeWorld,2),Col(center,2),observer.rigBack));",
+        "                InterlockedExchange(&walkview::angle,walkview::delta(Col(nativeWorld,2),Col(center,2),observer.rigBack)+observer.offset);",
         "                LOG_ONCE(\"Comfort16: camera relative locomotion active\");",
         "            }else InterlockedExchange(&walkview::angle,0);",
         "            g_fs.baseValid = true;"
       ]
     },
     {
+      "at": 440,
+      "remove": 0,
+      "insert": [
+        "    if(g_mainInGap && ui48::phase.gameplay(true,g_activeMode==MODE_STEREO,re::InGuiDraw(),layers::InShadow(),true))return r;"
+      ]
+    },
+    {
+      "at": 441,
+      "remove": 2,
+      "insert": [
+        "    const bool shadowProj=g_set.shadowCamera && layers::InShadow();",
+        "    // First non-shadow projection of this pass. Worker callbacks can otherwise",
+        "    // overwrite the matrix while the GUI is reading the four rows.",
+        "    if(!shadowProj && g_gameProjSeq!=g_fs.seq){",
+        "        AcquireSRWLockExclusive(&g_fsLock);",
+        "        if(g_fs.vr && cam==g_fs.cam && g_gameProjSeq!=g_fs.seq){",
+        "            memcpy(&g_gameProj,r,64);g_gameProjOk=true;g_gameProjSeq=g_fs.seq;",
+        "        }",
+        "        ReleaseSRWLockExclusive(&g_fsLock);",
+        "    }",
+        "    if (shadowProj) {   // the same for both eyes, no roll: symmetric box over both eyes (+15 % for head roll)"
+      ]
+    },
+    {
       "at": 595,
       "remove": 1,
       "insert": [
-        "    if (g_fs.director || !on || !g_aimHooksOk || !g_set.xrOutput || !xr::Ready() || re::GamePaused() || g_flatForced || !g_fs.baseValid) return;"
+        "    if (g_fs.director || g_fs.talkHeld || ui48::talking() || !on || !g_aimHooksOk || !g_set.xrOutput || !xr::Ready() || re::GamePaused() || g_flatForced || !g_fs.baseValid) return;"
+      ]
+    },
+    {
+      "at": 664,
+      "remove": 0,
+      "insert": [
+        "    if(!g_inSecondPass)WaitGuiDraws();"
       ]
     },
     {
@@ -2179,6 +2359,13 @@
       ]
     },
     {
+      "at": 686,
+      "remove": 0,
+      "insert": [
+        "    unsigned mw49=0,mh49=0;"
+      ]
+    },
+    {
       "at": 688,
       "remove": 1,
       "insert": [
@@ -2190,7 +2377,7 @@
       "remove": 1,
       "insert": [
         "        LONG64 oldWH = InterlockedExchange64(&g_frameWH, newWH);",
-        "        MenuTarget(lw, lh, g_mainView && g_set.xrOutput && xr::Connected());   // one render size for the whole frame"
+        "        mw49=lw;mh49=lh;"
       ]
     },
     {
@@ -2210,10 +2397,12 @@
         "    if(lastPicker!=picker){LOGI(\"Optics: load picker canvas %d\",int(picker));lastPicker=picker;}",
         "    static cinema::Sequence story; bool storyCut=false;",
         "    static cinema::Kind kind=cinema::Normal;",
+        "    static bool submenu49=false;",
         "    const bool anyPause=re::GamePaused();",
         "    if(!g_inSecondPass){",
         "        auto flags=g_set.safeMode?cinema::Signals{}:re::StorySignals();",
         "        auto next=cinema::classify(flags,g_set.directorVR,picker,anyPause);",
+        "        submenu49=next==cinema::Menu && flags.talk && !picker && !flags.movie && !flags.cutMenu;",
         "        if(!cam && next==cinema::Director)next=cinema::Fallback;",
         "        static int oldFlags=-1;",
         "        int bits=flags.known+2*flags.cut+4*flags.movie+8*flags.cutMenu+16*flags.menu+32*flags.talk+64*anyPause;",
@@ -2233,9 +2422,12 @@
         "    bool director=kind==cinema::Director;",
         "    bool pausedNow=!director && (anyPause || picker || cinema::forceScreen(kind));",
         "    static bool choice=false;",
+        "    bool cameraSwitch48=false;",
         "    if(!g_inSecondPass){",
-        "        bool next=!pausedNow && re::ChoiceCameraActive();",
-        "        if(next!=choice)LOGI(\"Joint: shared dialogue canvas %d\",int(next));",
+        "        // Talk is a camera state. Only a real 2D pause/menu is a HUD mode.",
+        "        const bool next=!pausedNow && kind==cinema::Talk;",
+        "        cameraSwitch48=choice!=next;",
+        "        if(cameraSwitch48)LOGI(\"Still49: dialogue %s pass %llu\",next?\"on\":\"off\",(unsigned long long)f);",
         "        choice=next;",
         "    }"
       ]
@@ -2243,15 +2435,19 @@
     {
       "at": 725,
       "remove": 1,
-      "insert": [
-        "        re::SetPausedHint(pausedNow || choice || menuFlow.flat);"
-      ]
+      "insert": []
     },
     {
       "at": 728,
       "remove": 1,
       "insert": [
-        "        menuFlow.update(g_set.flatPauseMenus,pausedNow);"
+        "        menuFlow.update(g_set.flatPauseMenus,pausedNow);",
+        "        if(director){menuFlow.flat=false;menuFlow.ticks=0;}",
+        "        ui48::publish(pausedNow || menuFlow.flat,choice,director);",
+        "        re::SetPausedHint(ui48::snapshot().menu());",
+        "        // Keep X correction active. Dialogue and paused menus use different Y spaces.",
+        "        // A second aspect-ratio fix here stretches the native row spacing.",
+        "        MenuTarget(mw49,mh49,g_mainView && g_set.xrOutput && xr::Connected());"
       ]
     },
     {
@@ -2259,9 +2455,9 @@
       "remove": 2,
       "insert": [
         "    bool paused = !director && (menuFlow.flat || kind==cinema::Video || kind==cinema::Fallback);",
-        "    if(director){menuFlow.flat=false;menuFlow.ticks=0;}",
         "",
-        "    bool vr = g_set.xrOutput && xr::Ready() && !InterlockedCompareExchange(&picoStartupWaiting,0,0) && cam && !paused && !g_flatForced && mode != MODE_SCREEN;"
+        "    bool vr = g_set.xrOutput && xr::Ready() && !InterlockedCompareExchange(&picoStartupWaiting,0,0) && cam && !paused && !g_flatForced && mode != MODE_SCREEN;",
+        "    re::CameraLens43(cam, !g_set.safeMode && g_set.xrOutput && mode==MODE_STEREO && xr::Ready());"
       ]
     },
     {
@@ -2285,7 +2481,9 @@
         "    const bool protectAction=recenter || (stick>=0 && ((stick&12) || observer.guarded || observer.airborne));",
         "    const bool thirdPerson=!director && !g_inSecondPass && vr && !pausedNow && !choice && !g_set.firstPerson &&",
         "                           !g_fpActive && (protectAction || !re::AimCameraActive());",
-        "    const bool hasOrigin=thirdPerson && g_set.decoupledPitch && re::PlayerOrigin(&origin,&actorYaw);",
+        "    const bool sampleActor49=thirdPerson || (vr && choice && !g_inSecondPass && !g_fpActive && !g_set.firstPerson);",
+        "    const bool actorKnown49=sampleActor49 && g_set.decoupledPitch && re::PlayerOrigin(&origin,&actorYaw);",
+        "    const bool hasOrigin=thirdPerson && actorKnown49;",
         "    const int contact=hasOrigin && !g_inSecondPass?re::GroundContact():-1;",
         "    if(!g_inSecondPass){",
         "        if(!hasOrigin)InterlockedExchange(&walkview::angle,0);",
@@ -2297,7 +2495,7 @@
       "at": 737,
       "remove": 0,
       "insert": [
-        "    if(storyCut){++g_modeEpoch;g_stabValid=false;g_settleValid=false;}g_fs.director=director && vr;",
+        "    if(storyCut || cameraSwitch48){++g_modeEpoch;g_stabValid=false;g_settleValid=false;}g_fs.director=director && vr;",
         "    static uint64_t leftTick=0;",
         "    if(!g_inSecondPass && mode==MODE_STEREO){",
         "        leftTick=vr ? f : 0;",
@@ -2312,11 +2510,34 @@
       "remove": 0,
       "insert": [
         "    if (!g_inSecondPass && (!vr || !g_fs.baseValid)) {",
-        "        const bool ok=thirdPerson && prev.vr && (cam==prev.cam || (hasOrigin && observer.rigValid) || protectAction) && (stick>=0 || observer.rigValid);",
-        "        // Ignore temporary controller focus loss without interpreting -1 as pressed buttons.",
+        "        static talk49::Rig rig49;",
+        "        static talk49::Intent intent49;",
+        "        const double t49=Now();",
+        "        const bool pressed49=stick>=0 && (stick&16);",
+        "        const bool pending49=intent49.sample(thirdPerson,pressed49,talk49::promptLive(),t49);",
+        "        const bool inTalk49=choice && vr && !g_fpActive && !g_set.firstPerson;",
+        "        const bool inWorld49=vr && kind==cinema::Normal && !paused && !g_fpActive && !g_set.firstPerson;",
+        "        // A menu opened from a conversation can temporarily hide the world.",
+        "        // Movies, death/load, teleport or a director shot invalidate the rig.",
         "        const int controls=stick>=0?stick:((observer.held?1:0)|(observer.turnHeld?2:0));",
+        "        const auto state49=rig49.update(observer,inTalk49,inWorld49,submenu49,",
+        "                    recenter && !inTalk49,actorKnown49,origin,controls);",
+        "        g_fs.talkHeld=state49==talk49::Rig::Hold;",
+        "        if(g_fs.talkHeld)g_fs.talkPose=rig49.saved.displayed;",
+        "        if(cameraSwitch48 || state49==talk49::Rig::Resume || state49==talk49::Rig::Abandon)",
+        "            LOGI(\"Still49: camera %s on pass %llu\",",
+        "                g_fs.talkHeld?\"held\":state49==talk49::Rig::Resume?\"resumed\":",
+        "                state49==talk49::Rig::Suspend?\"suspended\":state49==talk49::Rig::Abandon?\"discarded\":\"native\",(unsigned long long)f);",
+        "        if(state49==talk49::Rig::Abandon)observer=Observation{};",
+        "        const bool resumed=state49==talk49::Rig::Resume;",
+        "        const bool ok=thirdPerson && (prev.vr || resumed) && (cam==prev.cam || (hasOrigin && observer.rigValid) || protectAction)",
+        "                       && (stick>=0 || observer.rigValid);",
+        "        LOG_ONCE(\"Still49: dialogue rig enabled, stereo tracking independent\");",
         "        LOG_ONCE(\"Holoport: Joint v8 + Optics 12 fixed rig, Twin14: same tick, protected actions, shared menu canvas\");",
-        "        if(observer.begin(ok,controls,Now(),hasOrigin,origin,contact,actorYaw,recenter) && vr) {",
+        "        const bool cut45=g_fs.talkHeld?false:",
+        "             observer.begin(ok,controls,t49,hasOrigin,origin,contact,actorYaw,recenter,pending49);",
+        "        if(!g_fs.talkHeld && observer.cellShift) LOGI(\"Space45: rebased fixed camera at %.3f %.3f %.3f\",origin.x,origin.y,origin.z);",
+        "        if(cut45 && vr) {",
         "            ++g_modeEpoch;",
         "            InterlockedExchange(&holoCutEpoch,(LONG)g_modeEpoch);",
         "            LOGI(\"Holoport: reposition epoch %u (%s) step %.2f contact %d tilt %.1f back %.2f\",g_modeEpoch,ok?(observer.recallCut?\"recall\":observer.turnCut?\"right\":observer.stepCut?\"interval\":observer.zoomCut?\"adjust\":\"left\"):\"reset\",observer.camera.size,contact,observer.tilt,observer.camera.z);",
@@ -2360,6 +2581,25 @@
       ]
     },
     {
+      "at": 787,
+      "remove": 0,
+      "insert": [
+        "    if(!g_inSecondPass && (f%512)<2){",
+        "        LONG v=InterlockedExchange(&ui48::phase.nativeViews,0);",
+        "        LONG p=InterlockedExchange(&ui48::phase.nativeProjs,0);",
+        "        if(v || p)LOGI(\"Steady48: simulation reads using native matrix, view %ld projection %ld\",v,p);",
+        "    }"
+      ]
+    },
+    {
+      "at": 802,
+      "remove": 0,
+      "insert": [
+        "        // Use the existing bounded wait before publishing a different eye.",
+        "        WaitGuiDraws();"
+      ]
+    },
+    {
       "at": 803,
       "remove": 1,
       "insert": [
@@ -2382,6 +2622,17 @@
       "insert": [
         "    re::HudInstall();",
         "    if (ok) InstallMenuHighlight();   // the HUD as a world-space panel (engine-drawn, true stereo)"
+      ]
+    },
+    {
+      "at": 887,
+      "remove": 1,
+      "insert": [
+        "    bool aimOk = re::HookEntry(\"UpdateBehavior\", [](void* p){",
+        "        ui48::phase.enter();",
+        "        AimApply(p);",
+        "    }, [](void*){ui48::phase.leave();});",
+        "    if(aimOk)LOGI(\"Steady48: simulation camera boundary installed\");"
       ]
     },
     {
@@ -2427,6 +2678,21 @@
       "remove": 1,
       "insert": [
         "bool VrLayoutFrame(const float canvas[2], Mat4* world,int group,const layout::Tag* target,const layout::Widget* widget) {"
+      ]
+    },
+    {
+      "at": 975,
+      "remove": 3,
+      "insert": [
+        "    // Adjacent stereo passes belong to opposite eyes. Rebuild the view from",
+        "    // this pair's base, as in H_GetView. A stale V is never a valid fallback.",
+        "    struct ReadFs48 {",
+        "        ReadFs48(){AcquireSRWLockShared(&g_fsLock);}",
+        "        ~ReadFs48(){ReleaseSRWLockShared(&g_fsLock);}",
+        "    } readFs48;",
+        "    if(!g_fs.vr || !g_fs.baseValid || !g_gameProjOk || g_gameProjSeq!=g_fs.seq)return false;",
+        "    const int eye48=g_fs.kind==FRAME_MONO?2:g_fs.eye;",
+        "    Mat4 G=g_gameProj, V=RigidInverse(Mul(g_fs.base, SharedView()?HeadNoRoll():EyeInBase(eye48)));"
       ]
     },
     {
@@ -2478,10 +2744,8 @@
       "remove": 0,
       "insert": [
         "        if(window){",
-        "            auto a=layout::read().values.row[group];",
-        "            if(group==layout::Other || group==layout::Interact)a.z=std::min(a.z,hudDepth::DialogueLimit);",
+        "            auto a=layout::presented(group,layout::read().values.row[group]);",
         "            if(group==layout::Dialogue){",
-        "                a.z=std::min(a.z,hudDepth::DialogueLimit);",
         "                LOG_ONCE(\"HUD depth: dialogue at %.2f m\",a.z);",
         "            }",
         "            layout::Widget pivot=widget?*widget:layout::Widget{layout::pivotX(group),layout::pivotY(group),0};",
@@ -2527,7 +2791,7 @@
         "    if(target){",
         "        if(g_fs.kind!=FRAME_EYE && !(g_fs.kind==FRAME_MONO && g_activeMode==MODE_RECON))return false;",
         "        const bool ring=group==layout::TargetRing;",
-        "        const auto a=ring?layout::Item{0,0,0,1}:layout::read().values.row[group];",
+        "        const auto a=layout::read().values.row[group];",
         "        Vec3 anchor=target->anchor+Vec3{0,a.y,0};",
         "        float center[4];Transform4(V,anchor,center);",
         "        float distance=sz*center[2];",
@@ -2622,11 +2886,13 @@
       "remove": 0,
       "insert": [
         "#include \"Hold.h\"",
+        "#include \"UiTick48.h\"",
         "#include \"HudOcclusion.h\"",
         "#include \"PicoStart.h\"",
+        "#include \"PicoRetry.h\"",
         "#include \"Cadence.h\"",
         "#include \"CaptureSequence.h\"",
-        "#include \"HudOcclusion.h\"",
+        "#include \"Pairs44.h\"",
         "volatile LONG picoStartupWaiting=0;",
         "static PicoStart picoStartup;",
         "static bool pico1146=false;",
@@ -2775,7 +3041,27 @@
       "at": 91,
       "remove": 0,
       "insert": [
-        "bool g_submittedCapture=false;"
+        "bool g_submittedCapture=false;",
+        "struct StableProjection {",
+        " uint64_t copy[2]{};",
+        " unsigned epoch=0;",
+        " bool valid=false;",
+        " unsigned hits=0;",
+        "} stable42;",
+        "space44::Meter meter44;",
+        "XrCompositionLayerProjectionView lastPv[2]{};",
+        "bool lastPvOk=false; int64_t validFrom46=0;",
+        "XrTime lastDT=0;",
+        "captureSequence::Burst burst;",
+        "",
+        ""
+      ]
+    },
+    {
+      "at": 97,
+      "remove": 0,
+      "insert": [
+        ""
       ]
     },
     {
@@ -2785,6 +3071,15 @@
         "    o.uv = float2(id & 1, id >> 1);",
         "    if(uvRect.z>0) o.uv=uvRect.xy+o.uv*uvRect.zw;",
         "    return o;"
+      ]
+    },
+    {
+      "at": 218,
+      "remove": 11,
+      "insert": [
+        "// With the shared stereo frustum all submitted texel centers are inside.",
+        "// Only filter taps can overshoot, so use the existing clamp sampler.",
+        "float4 Fetch(float2 u) { return T.SampleLevel(S,u,0); }// HDR10 input (the game outputs PQ / BT.2020 when Windows HDR is on): to linear BT.709, 200 nits = 1.0, soft shoulder"
       ]
     },
     {
@@ -2809,6 +3104,26 @@
         "    float isolated=max(max(lo-y,y-hi),0)/max(span,.0001);",
         "    float confidence=detail*(1-smoothstep(.40,.88,isolated));",
         "    bool clearProfile=c0.y<1.5;",
+        "    // DLSS has already resolved the image. Restore the part of a coherent",
+        "    // edge that would otherwise be filtered a second time. Work on this eye",
+        "    // only. Do not sharpen isolated dots, the sky, or the comfort profile.",
+        "    if(clearProfile){",
+        "        float edge=smoothstep(.07,.24,span);",
+        "        float axis=max(abs(Luma(e-w)),abs(Luma(n-s)))/max(span,.0001);",
+        "        float coherent=smoothstep(.19,.67,axis);",
+        "        float protect=edge*(.70+.20*coherent);",
+        "        float3 safe=lerp(filtered,raw,max(.58*confidence,protect));",
+        "        float del=Luma(safe-b);",
+        "        float mid=smoothstep(.012,.065,span)*(1-smoothstep(.48,.82,span));",
+        "        float band=max(confidence,mid*coherent*(1-smoothstep(.08,.6,isolated)));",
+        "        float gain=min(p1.y*4.0,.64);",
+        "        float cap=min(.026,span*.16);",
+        "        float v=clamp(del*gain*band,-cap,cap);",
+        "        float y0=Luma(safe);",
+        "        return safe+clamp(v,min(0,min(y,lo)-y0),max(0,max(y,hi)-y0));",
+        "    }",
+        "",
+        "",
         "    float3 col=lerp(filtered,raw,(clearProfile?.58:.18)*confidence);",
         "    float gain=min(p1.y*(clearProfile?3.5:1.9),.65);",
         "    float cap=min(clearProfile?.022:.014,span*.17);",
@@ -2877,6 +3192,10 @@
         "    float2 tt=q.xy/otherZ;",
         "    float2 other=float2((tt.x-fusionOtherTan.x)/(fusionOtherTan.y-fusionOtherTan.x),(fusionOtherTan.z-tt.y)/(fusionOtherTan.z-fusionOtherTan.w));",
         "    if(!FusionInside(other))return 0;",
+        "    // Limits in the OTHER eye. Fade inside the full-rate guard before any coarse tile.",
+        "    float distanceToBorder=min(other.x-(1-uvRect.z), (1-uvRect.x)-other.x);",
+        "    float support=smoothstep(-0.022,-0.006,distanceToBorder);",
+        "    if(support<=0)return 0;",
         "    float dz=FusionZ(OtherDepth,other,fusionOtherDepth);",
         "    if(abs(dz-otherZ)>max(0.025,otherZ*0.025))return 0;",
         "    float3 b=OtherEye.SampleLevel(S,other,0).rgb;",
@@ -2885,15 +3204,18 @@
         "    // Use only neighbouring samples that remain on the same surface in both",
         "    // eyes. A missing/occluded neighbour contributes nothing, never its colour.",
         "    float sum=center, count=1;",
-        "    float edge=0; bool discontinuity=false;",
+        "    float edge=0;",
         "    [unroll] for(int i=0;i<4;i++){",
         "        float2 off= i==0?float2(2*p2.z,0):i==1?float2(-2*p2.z,0):i==2?float2(0,2*p2.w):float2(0,-2*p2.w);",
         "        float2 u=uv+off,v=other+off;",
         "        if(!FusionInside(u)||!FusionInside(v))continue;",
         "        float za=FusionZ(EyeDepth,u,fusionOwnDepth),zb=FusionZ(OtherDepth,v,fusionOtherDepth);",
-        "        if(abs(za-z)>max(0.025,z*0.025)||abs(zb-otherZ)>max(0.025,otherZ*0.025)){discontinuity=true;continue;}",
-        "        edge=max(edge,max(abs(Luma(Fetch(u).rgb-own)),abs(Luma(OtherEye.SampleLevel(S,v,0).rgb-b))));",
-        "        float delta=Luma(OtherEye.SampleLevel(S,v,0).rgb-Fetch(u).rgb);",
+        "        // These were unconditional zero-gain cases. Stop before extra texture lookups.",
+        "        [branch] if(abs(za-z)>max(0.025,z*0.025)||abs(zb-otherZ)>max(0.025,otherZ*0.025))return 0;",
+        "        float3 local=Fetch(u).rgb, remote=OtherEye.SampleLevel(S,v,0).rgb;",
+        "        edge=max(edge,max(abs(Luma(local-own)),abs(Luma(remote-b))));",
+        "        [branch] if(edge>=0.14)return 0;",
+        "        float delta=Luma(remote-local);",
         "        if(delta*center<0 || abs(delta-center)>0.09)continue;",
         "        sum+=delta;count+=1;"
       ]
@@ -2906,8 +3228,8 @@
         "    // Suppress corrections on depth discontinuities or unsupported edges. No blur,",
         "    // no resampling of the rendered geometry, no transfer from an occluded eye.",
         "    float gain=lerp(0.22,0.44,saturate((count-1)/3));",
-        "    float protect=discontinuity ? 0 : (1-smoothstep(0.045,0.14,edge))*smoothstep(1,3,count);",
-        "    return clamp(shade*gain,-0.06,0.06)*protect;"
+        "    float protect=(1-smoothstep(0.045,0.14,edge))*smoothstep(1,3,count);",
+        "    return clamp(shade*gain,-0.06,0.06)*protect*support;"
       ]
     },
     {
@@ -2978,7 +3300,10 @@
       "at": 557,
       "remove": 0,
       "insert": [
-        "    g_submittedCapture=true;"
+        "    stable42={}; g_submittedCapture=true;",
+        "    meter44.reset(); lastPvOk=false; lastDT=0; g_lastWait={};",
+        "    if(burst.active)layout::tell(layout::Hint::PhotoFailed,3000);",
+        "    burst={};InterlockedExchange(&captureSequence::remaining,0);"
       ]
     },
     {
@@ -2998,6 +3323,21 @@
         "        }",
         "        if(!g_submittedCapture)result=p_xrCreateSwapchain(g_sess,&ci,&g_eye[e].sc);",
         "        if(!Ok(result,\"xrCreateSwapchain\"))return false;"
+      ]
+    },
+    {
+      "at": 592,
+      "remove": 0,
+      "insert": [
+        "    AcquireSRWLockExclusive(&g_locateLock);",
+        "    g_ready=false;g_running=false;"
+      ]
+    },
+    {
+      "at": 593,
+      "remove": 0,
+      "insert": [
+        "    ReleaseSRWLockExclusive(&g_locateLock);"
       ]
     },
     {
@@ -3064,41 +3404,139 @@
       "insert": [
         "    if(tile==0){k.uv[2]=1.f;k.uv[3]=(layout::guide.state.selected>=0?layout::strip:134)/900.f;}",
         "    if(tile>0){",
-        "        k.uv[0]=float((tile-1)%4)*layout::tileSize/1280.f;",
-        "        k.uv[1]=(layout::strip+layout::tileSize*((tile-1)/4))/900.f;",
+        "        k.uv[0]=float((tile-1)%5)*layout::tileSize/1280.f;",
+        "        k.uv[1]=(layout::strip+layout::tileSize*((tile-1)/5))/900.f;",
         "        k.uv[2]=layout::tileSize/1280.f;k.uv[3]=layout::tileSize/900.f;",
+        "    }"
+      ]
+    },
+    {
+      "at": 687,
+      "remove": 1,
+      "insert": [
+        "    static int dtWarn = 0;"
+      ]
+    },
+    {
+      "at": 711,
+      "remove": 2,
+      "insert": [
+        "    // Recenter and query the same space under the same lock as the game thread.",
+        "    // Never publish provisional PICO poses to the camera."
+      ]
+    },
+    {
+      "at": 714,
+      "remove": 2,
+      "insert": [
+        "    vli.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;",
+        "    vli.displayTime=fs.predictedDisplayTime;",
+        "    XrViewState vs{XR_TYPE_VIEW_STATE};",
+        "    XrView views[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};",
+        "    uint32_t vc=0;"
+      ]
+    },
+    {
+      "at": 717,
+      "remove": 1,
+      "insert": [
+        "    const bool guard46=pico1146 && g_systemName==\"pico\";",
+        "    bool spaceChanged46=false;",
+        "    if(!picoStartup.enabled && g_recenterReq && Recenter(fs.predictedDisplayTime)){",
+        "        InterlockedExchange(&g_recenterReq,0);",
+        "        spaceChanged46=true;",
+        "    }",
+        "    vli.space=picoStartup.enabled?g_rawLocal:g_local;",
+        "    bool havePose=timeOk && XR_SUCCEEDED(p_xrLocateViews(g_sess,&vli,&vs,2,&vc,views)) && vc==2 && (vs.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT);",
+        "    const auto tracked46=XR_VIEW_STATE_ORIENTATION_TRACKED_BIT|XR_VIEW_STATE_POSITION_TRACKED_BIT;",
+        "    static int invalid46=0;",
+        "    if(!guard46)validFrom46=0;",
+        "    // If live tracking goes away again do not leave the engine rendering in a stale space.",
+        "    if(guard46 && !picoStartup.enabled){",
+        "        bool bad=!havePose || !(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT) || !(vs.viewStateFlags&XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);",
+        "        if(!bad)bad=!PicoStart::usable(views, vs.viewStateFlags);",
+        "        if(bad){",
+        "            havePose=false;",
+        "            if(++invalid46>=6){",
+        "                g_ready=false;",
+        "                picoStartup.reset(true);picoStartup.sampleWait();",
+        "                InterlockedExchange(&picoStartupWaiting,1);spaceChanged46=true;",
+        "                LOGI(\"Space46: tracking lost, waiting for stable live eyes\");",
+        "            }",
+        "        }else invalid46=0;",
+        "    }",
+        "    if(picoStartup.enabled){",
+        "        invalid46=0;",
+        "        if(!havePose)picoStartup.sampleWait();",
+        "        else{",
+        "            const auto status=picoStartup.sample(views,(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)!=0,fs.predictedDisplayTime,",
+        "                           (vs.viewStateFlags&tracked46)==tracked46);",
+        "            if(status==PicoStart::BeginWait)LOGI(\"Space46: placeholder eyes, waiting for PICO\");",
+        "            if(status==PicoStart::Direct)LOGI(\"Space46: PICO already tracked, original origin\");",
+        "            if(status==PicoStart::Acquired){",
+        "                const auto src=picoStartup.pose;",
+        "                XrReferenceSpaceCreateInfo ci{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};",
+        "                ci.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;",
+        "                ci.poseInReferenceSpace.orientation={0,sinf(.5f*src.yaw),0,cosf(.5f*src.yaw)};",
+        "                ci.poseInReferenceSpace.position={src.x,src.y,src.z};",
+        "                XrSpace candidate=XR_NULL_HANDLE;",
+        "                XrView verify[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};",
+        "                XrViewState checked{XR_TYPE_VIEW_STATE};uint32_t count=0;",
+        "                PicoStart::Sample centered;",
+        "                bool ok=XR_SUCCEEDED(p_xrCreateReferenceSpace(g_sess,&ci,&candidate)) && candidate;",
+        "                if(ok){",
+        "                    vli.space=candidate;",
+        "                    ok=XR_SUCCEEDED(p_xrLocateViews(g_sess,&vli,&checked,2,&count,verify)) && count==2 &&",
+        "                      (checked.viewStateFlags&15)==15 && PicoStart::inspect(verify,centered) && PicoStart::matches(src,centered);",
+        "                }",
+        "                if(ok){",
+        "                    auto old=g_local;g_local=candidate;",
+        "                    views[0]=verify[0]; views[1]=verify[1];vs=checked;",
+        "                    if(old)p_xrDestroySpace(old);",
+        "                    spaceChanged46=true;",
+        "                    InterlockedExchange(&g_recenterReq,0);",
+        "                    InterlockedIncrement(&g_recenterSerial);",
+        "                    LOGI(\"Space46: late PICO lock verified, %d samples, yaw %.1f -> %.2f, IPD %.1f mm\",",
+        "                       picoStartup.consecutive,src.yaw*57.29578f,centered.yaw*57.29578f,centered.ipd*1000.f);",
+        "                    picoStartup.reset(false);",
+        "                }else{",
+        "                    if(candidate)p_xrDestroySpace(candidate);",
+        "                    if(++picoStartup.failures%12==1)LOGW(\"Space46: rejected space, retry after stable poses\");",
+        "                    picoStartup.interrupt();",
+        "                }",
+        "            }",
+        "        }",
+        "    }",
+        "    if(spaceChanged46){",
+        "        lastPvOk=false; stable42.valid=false;g_latencyNs=0;",
+        "        g_screenAnchor.valid=g_panelAnchor.valid=g_hudWorldValid=false;",
+        "        validFrom46=fs.predictedDisplayTime;",
+        "        meter44.reset();",
+        "    }",
+        "    if(havePose && !picoStartup.enabled){",
+        "        PublishPoses(views,fs.predictedDisplayTime);",
+        "        if(guard46 && picoStartupWaiting)InterlockedExchange(&picoStartupWaiting,0);",
+        "    }else if(picoStartup.enabled){",
+        "        // Keep the stream alive with the flat channel in the raw space. Never",
+        "        // place world UI, reuse a previous eye or expose this pose to gameplay.",
+        "        g_ready=false;",
+        "        lastPvOk=false;stable42.valid=false;",
+        "        g_screenAnchor.valid=g_panelAnchor.valid=g_hudWorldValid=false;",
+        "        PicoStart::Sample tip;",
+        "        havePose=havePose && PicoStart::inspect(views,tip,false);",
         "    }"
       ]
     },
     {
       "at": 719,
       "remove": 1,
-      "insert": [
-        "    if (havePose) {",
-        "        // Keep the runtime and the original flat compositor active while waiting.",
-        "        // The game must not make any eye records using the dummy coordinate space.",
-        "        const bool checking=picoStartup.enabled;",
-        "        auto status=picoStartup.sample(views,(vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)!=0);",
-        "        if(status==PicoStart::BeginWait)",
-        "            LOGI(\"PICO startup: waiting for headset tracking, flat frames only\");",
-        "        if(status==PicoStart::Acquired){",
-        "            g_screenAnchor.valid=g_panelAnchor.valid=g_hudWorldValid=false;",
-        "            InterlockedIncrement(&g_recenterSerial);",
-        "            LOGI(\"PICO startup: live poses acquired, rebuilding HUD anchors\");",
-        "        }",
-        "        if(checking && status==PicoStart::Direct)",
-        "            LOGI(\"PICO startup: initial views valid, original render path\");",
-        "        PublishPoses(views, fs.predictedDisplayTime);",
-        "        if(checking && !picoStartup.waiting) InterlockedExchange(&picoStartupWaiting,0);",
-        "    }else if(picoStartup.waiting)picoStartup.consecutive=0;"
-      ]
+      "insert": []
     },
     {
       "at": 748,
       "remove": 0,
       "insert": [
-        "    static XrCompositionLayerProjectionView lastPv[2]; static bool lastPvOk = false;",
-        "    static captureSequence::Burst burst;",
+        "    space44::Frame actual44{};",
         "    if(InterlockedExchange(&captureSequence::request,0)){",
         "        if(burst.begin(GetTickCount64()))LOGI(\"Stereo sequence: started, six fresh pairs\");",
         "    }",
@@ -3106,7 +3544,7 @@
         "        LOGI(\"Stereo sequence: ended after timeout, captured %ld/6\",burst.captured);",
         "        layout::tell(layout::Hint::PhotoFailed,3000);",
         "    }",
-        "    bool waitingForHoloPair=false;"
+        "    StableProjection candidate42{}; bool repeat42=false; bool waitingForHoloPair=false;"
       ]
     },
     {
@@ -3136,15 +3574,47 @@
         "            lastPv[0].subImage.swapchain==g_eye[0].sc && lastPv[1].subImage.swapchain==g_eye[1].sc &&",
         "            HoloBetweenEyes(s[0]->rec.epoch,s[1]->rec.epoch,",
         "                (unsigned)InterlockedCompareExchange(&holoCutEpoch,0,0),newestEye,newestC);",
-        "        if(waitingForHoloPair) {",
+        "        // Never reuse a composition across a new eye, layout, cut, panel, capture or swapchain.",
+        "        if(!waitingForHoloPair && strictPair && lastPvOk && stable42.valid &&",
+        "           s[0] && s[1] && s[0]->copyValue==stable42.copy[0] && s[1]->copyValue==stable42.copy[1] &&",
+        "           s[0]->rec.epoch==stable42.epoch && s[1]->rec.epoch==stable42.epoch &&",
+        "           (!s[2] || s[2]->rec.epoch<stable42.epoch || (s[2]->rec.epoch==stable42.epoch && newestEye>newestC)) &&",
+        "           (!s[3] || !HudLayerOn()) && !panel::IsOpen() && !burst.active &&",
+        "           !InterlockedCompareExchange(&layout::capture,0,0) && !g_set.cameraExtrapolation &&",
+        "           lastPv[0].subImage.swapchain==g_eye[0].sc && lastPv[1].subImage.swapchain==g_eye[1].sc &&",
+        "           layout::read().selected<0 && layout::message().kind==layout::Hint::None){",
+        "            repeat42=true;",
+        "            comp::NoteShown(0);comp::NoteShown(1);",
+        "            if(++stable42.hits%225==1)LOGI(\"Space42 unchanged projections reused %u\",stable42.hits);",
+        "        }",
+        "        if(waitingForHoloPair || repeat42) {",
         "            for(int c=0;c<5;++c) if(s[c]) comp::HostRelease(c,idx[c],g_fenceVal);",
         "        } else {"
       ]
     },
     {
-      "at": 782,
+      "at": 777,
+      "remove": 0,
+      "insert": [
+        "        if(guard46 && s[0] && s[1] && (s[0]->rec.poseTime<validFrom46 || s[1]->rec.poseTime<validFrom46))eE=-1;"
+      ]
+    },
+    {
+      "at": 778,
       "remove": 2,
       "insert": [
+        "        bool eyes = !picoStartup.enabled && eE >= 0 && (eE > eC || (eE == eC && newestEye > newestC));",
+        "        bool mono = !picoStartup.enabled && !eyes && s[2] && s[2]->rec.kind == FRAME_MONO;"
+      ]
+    },
+    {
+      "at": 781,
+      "remove": 3,
+      "insert": [
+        "        if (eyes) {",
+        "            comp::NoteShown(0); comp::NoteShown(1);",
+        "            if(strictPair) actual44={s[0]->rec.tick,s[0]->rec.epoch};",
+        "        }",
         "        else if (s[2]) { comp::NoteShown(2); }",
         "        if (flat && !g_wasFlat) g_screenAnchor.valid = g_panelAnchor.valid = false;"
       ]
@@ -3192,14 +3662,54 @@
       ]
     },
     {
+      "at": 846,
+      "remove": 0,
+      "insert": [
+        "        // No recording, capture or layer publication with just one writable eye.",
+        "        // A timeout is a positive XR result, but it is not permission to write.",
+        "        uint32_t imgIdx[2] = {};",
+        "        int writable=0;",
+        "        for (int e=0;e<2;e++){",
+        "            XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};",
+        "            XrResult a=p_xrAcquireSwapchainImage(g_eye[e].sc,&ai,&imgIdx[e]);",
+        "            XrResult w=XR_ERROR_CALL_ORDER_INVALID;",
+        "            if(a==XR_SUCCESS){",
+        "                XrSwapchainImageWaitInfo wi44{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};",
+        "                wi44.timeout=100000000;",
+        "                w=p_xrWaitSwapchainImage(g_eye[e].sc,&wi44);",
+        "            }",
+        "            if(w==XR_SUCCESS)++writable;",
+        "            if(a!=XR_SUCCESS || w!=XR_SUCCESS || imgIdx[e]>=g_eye[e].img.size()){",
+        "                LOGW(\"Space44: eye %d not writable acquire=%d wait=%d index=%u; no partial projection\",e,(int)a,(int)w,imgIdx[e]);",
+        "                for(int n=0;n<writable;++n){",
+        "                    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};",
+        "                    p_xrReleaseSwapchainImage(g_eye[n].sc,&ri);",
+        "                }",
+        "                for(int n=0;n<5;n++)if(s[n])comp::HostRelease(n,idx[n],g_fenceVal);",
+        "                lastPvOk=false;stable42.valid=false;",
+        "                XrFrameEndInfo zero{XR_TYPE_FRAME_END_INFO};",
+        "                zero.displayTime=fs.predictedDisplayTime;",
+        "                zero.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;",
+        "                p_xrEndFrame(g_sess,&zero);",
+        "                g_lossWhy=\"swapchain acquisition or wait failed\";g_lossReq=true;",
+        "                return;",
+        "            }",
+        "        }"
+      ]
+    },
+    {
       "at": 847,
       "remove": 17,
       "insert": []
     },
     {
-      "at": 885,
-      "remove": 1,
+      "at": 870,
+      "remove": 16,
       "insert": [
+        "        // Only count successfully submitted new game pairs. \"XR\" is the actual layer size.",
+        "        panel::SetStats(actual44.valid()?meter44.rate:0.f,actual44.valid()?\"pairs/s\":\"flat\",",
+        "                        (float)g_refreshHz,g_recW,g_recH);",
+        "        const bool talkGuide48=ui48::talking();",
         "        auto& guide=layout::guide;",
         "        guide={layout::read(),layout::message(),panel::IsOpen()};",
         "        const auto& layoutEdit=guide.state;",
@@ -3222,8 +3732,13 @@
       ]
     },
     {
-      "at": 891,
-      "remove": 81,
+      "at": 890,
+      "remove": 82,
+      "insert": []
+    },
+    {
+      "at": 973,
+      "remove": 2,
       "insert": []
     },
     {
@@ -3305,6 +3820,13 @@
       ]
     },
     {
+      "at": 1052,
+      "remove": 1,
+      "insert": [
+        "                if (s[2] && (!picoStartup.enabled || s[2]->rec.kind!=FRAME_MONO)) {   // flat virtual screen with the game's picture in its own shape (true ratio)"
+      ]
+    },
+    {
       "at": 1070,
       "remove": 1,
       "insert": [
@@ -3317,22 +3839,32 @@
         "                    // is last, so it can always be seen through overlapping HUD.",
         "                    for(int pass=0;pass<2;pass++)for(int i=1;i<layout::Count;i++){",
         "                        if((i==layoutEdit.selected)!=(pass==1))continue;",
-        "                        auto r=layoutEdit.values.row[i];bool badge=layout::plate(i);",
-        "                        if(i==layout::Dialogue)r.z=std::min(r.z,hudDepth::DialogueLimit);",
+        "                        if(!ui48::preview(talkGuide48,i,layoutEdit.selected,layout::Dialogue,layout::Interact))continue;",
+        "                        auto r=layout::presented(i,layoutEdit.values.row[i]);bool badge=layout::plate(i);",
         "                        float depth=badge?4.f:r.z;",
         "                        float yaw=room.valid?room.yaw:g_panelAnchor.yaw;",
         "                        Vec3 forward{-sinf(yaw),0,-cosf(yaw)},right{cosf(yaw),0,-sinf(yaw)};",
         "                        Vec3 start=room.valid?room.origin:g_panelAnchor.pos-forward*distCinema;",
         "                        float hw=room.valid?room.hw:.61f;",
-        "                        float x=(i==layout::Pawn?-.59f:.59f)+r.x;",
-        "                        float y=.25f+r.y;",
+        "                        float x=(i==layout::TargetRing?0.f:i==layout::Pawn?-.59f:.59f)+r.x;",
+        "                        float y=(i==layout::TargetRing?-.20f:.25f)+r.y;",
         "                        Anchor a{}; a.valid=true;a.yaw=yaw;a.pos=start+forward*depth+right*x;",
         "                        auto frame=room;frame.origin=start;frame.yaw=yaw;",
         "                        auto arc=layout::surface(frame,r);",
         "                        float width=(badge?depth:3.2f)*hw*r.size*(i==layout::Map?.36f:i==layout::Other?.62f:.45f);",
-        "                        DrawQuad(e,eyeView,a,width,1.f,y,srv,pass?1.f:.67f,false,false,false,i,badge?nullptr:&arc);",
+        "                        // Keep all anchors visible. Compact only inactive preview symbols.",
+        "                        // Never rescale the selected control or the gameplay layout.",
+        "                        if(!pass && !badge && i!=layout::Map)",
+        "                            width=std::min(width,depth*((i==layout::Skills || i==layout::Other)?.132f:.22f));",
+        "                        DrawQuad(e,eyeView,a,width,1.f,y,srv,pass?1.f:.81f,false,false,false,i,badge?nullptr:&arc);",
         "                    }",
-        "                    DrawQuad(e,eyeView,g_panelAnchor,distCinema*1.22f,layout::strip/1280.f,guideHeight,srv,1.f,false,false,false,0);",
+        "                    // The upper strip used to cover the map after moving the dock into",
+        "                    // binocular view. One shared anchor; do not offset eyes separately.",
+        "                    Anchor help=g_panelAnchor;",
+        "                    const bool upper=guideHeight>0.f;",
+        "                    if(upper)help.pos=help.pos+Vec3{cosf(help.yaw),0,-sinf(help.yaw)}*(.315f*distCinema);",
+        "                    DrawQuad(e,eyeView,help,distCinema*(upper?1.00f:1.22f),layout::strip/1280.f,",
+        "                             upper?guideHeight:guideHeight-.115f*distCinema,srv,1.f,false,false,false,0);",
         "                }else DrawQuad(e, cur, g_panelAnchor, g_set.menuWidth*distCinema/1.05f, (float)panel::Height() / (float)panel::Width(), -0.05f, srv, 1.f, false, false);"
       ]
     },
@@ -3376,8 +3908,10 @@
         "                layout::tell(grabbed?layout::Hint::Writing:layout::Hint::PhotoFailed,3000);",
         "                LOGI(\"Cinema35: flat screen, submitted pair only, success=%d\",int(grabbed));",
         "            }",
+        "            if(!finalGrabbed)burstGrab=false;",
         "            if(finalGrabbed)LOGI(\"XR eye capture: submitted %u x %u per eye, mode %d\",g_recW,g_recH,VrActiveMode());",
         "        }",
+        "        if(grabbed)LOGI(\"Space44: capture %s L %llu R %llu presentation %lld\",cinemaOnly?\"flat\":\"pair\",seqL,seqR,(long long)fs.predictedDisplayTime);",
         "        if(burstGrab){",
         "            bool finished=burst.record(captureTime,seqL,seqR);",
         "            LOGI(\"Stereo sequence: sample %ld/6 mode %d L %llu R %llu at %llu ms\",",
@@ -3391,6 +3925,17 @@
       "insert": []
     },
     {
+      "at": 1081,
+      "remove": 0,
+      "insert": [
+        "        if(validEyes && !hudShow && !panelOk && !burst.active && !grabbed &&",
+        "           !guide.menu && layoutEdit.selected<0 && guide.note.kind==layout::Hint::None &&",
+        "           strictPair && !g_set.cameraExtrapolation && s[0]->copyValue && s[1]->copyValue){",
+        "            candidate42={{s[0]->copyValue,s[1]->copyValue},s[0]->rec.epoch,true,stable42.hits};",
+        "        }"
+      ]
+    },
+    {
       "at": 1082,
       "remove": 0,
       "insert": [
@@ -3398,29 +3943,61 @@
       ]
     },
     {
-      "at": 1086,
-      "remove": 0,
+      "at": 1083,
+      "remove": 3,
       "insert": [
+        "        bool released=true;",
+        "        for (int e = 0; e < 2; e++) {",
+        "            XrSwapchainImageReleaseInfo ri{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };",
+        "            auto result=p_xrReleaseSwapchainImage(g_eye[e].sc, &ri);",
+        "            if(result!=XR_SUCCESS){",
+        "                released=false;lastPvOk=false;",
+        "                LOGW(\"Space44: failed to release eye %d result=%d\",e,(int)result);",
+        "                g_lossWhy=\"swapchain release failed\";g_lossReq=true;",
+        "            }",
+        "        }",
+        "        layer.space = picoStartup.enabled ? g_rawLocal : g_local; layer.viewCount = 2; layer.views = pv;",
+        "        layerCount = released?1:0;   // always a projection layer (Pimax shows black without one, guide P.1)",
         "        }"
       ]
     },
     {
       "at": 1087,
-      "remove": 1,
-      "insert": []
+      "remove": 5,
+      "insert": [
+        "    if (!layerCount && fs.shouldRender && havePose && (!gpuFree || waitingForHoloPair || repeat42) && lastPvOk && lastPv[0].subImage.swapchain == g_eye[0].sc && lastPv[1].subImage.swapchain == g_eye[1].sc) {   // the GPU is behind: the last frame again (see above)",
+        "        pv[0] = lastPv[0]; pv[1] = lastPv[1]; actual44=meter44.shown;",
+        "        layer.space = picoStartup.enabled ? g_rawLocal : g_local; layer.viewCount = 2; layer.views = pv;"
+      ]
     },
     {
-      "at": 1089,
-      "remove": 1,
+      "at": 1098,
+      "remove": 0,
       "insert": [
-        "    else if (fs.shouldRender && havePose && (!gpuFree || waitingForHoloPair) && lastPvOk && lastPv[0].subImage.swapchain == g_eye[0].sc && lastPv[1].subImage.swapchain == g_eye[1].sc) {   // the GPU is behind: the last frame again (see above)"
+        "    if(er!=XR_SUCCESS || !layerCount || waitingForHoloPair || !gpuFree)stable42.valid=false;",
+        "    else if(!repeat42){candidate42.hits=stable42.hits;stable42=candidate42;}",
+        "    // Save the projection metadata only on success. A newly released image",
+        "    // supersedes the previous one even when the compositor rejects its layer.",
+        "    if(er!=XR_SUCCESS)lastPvOk=false;",
+        "    else if(layerCount){lastPv[0]=pv[0];lastPv[1]=pv[1];lastPvOk=true;}",
+        "    LARGE_INTEGER accepted44{};QueryPerformanceCounter(&accepted44);",
+        "    const double stamp44=double(accepted44.QuadPart)/double(g_qpf.QuadPart);",
+        "    const bool isFresh44=meter44.submit(actual44,er==XR_SUCCESS && layerCount,stamp44,fs.predictedDisplayTime,period);",
+        "    if(meter44.reportAt>=0 && stamp44-meter44.reportAt>=5.0){",
+        "        const double span=stamp44-meter44.reportAt;",
+        "        LOGI(\"Space44: XR accepted epoch %u in %.3fs fresh %d reuse %d %.2f pairs/s gapCycles 1/2/3+ %d/%d/%d unknown %d cuts %d periodNs %lld\",",
+        "             meter44.shown.epoch,span,meter44.fresh,meter44.reuse,meter44.fresh/span,",
+        "             meter44.shortGap,meter44.normalGap,meter44.longGap,meter44.unknown,meter44.cuts,(long long)period);",
+        "        meter44.restartLog(stamp44);",
+        "    }",
+        "    (void)isFresh44;"
       ]
     },
     {
       "at": 1116,
       "remove": 0,
       "insert": [
-        "                picoStartup.reset(g_running && pico1146 && g_systemName==\"pico\");",
+        "                validFrom46=0; g_ready=false; lastPvOk=false; stable42.valid=false; picoStartup.reset(g_running && pico1146 && g_systemName==\"pico\");",
         "                InterlockedExchange(&picoStartupWaiting,picoStartup.enabled?1:0);"
       ]
     },
@@ -3458,6 +4035,37 @@
       ]
     },
     {
+      "at": 1151,
+      "remove": 0,
+      "insert": [
+        "    wchar_t manifest46[1024]={};",
+        "    DWORD mlen46=GetEnvironmentVariableW(L\"XR_RUNTIME_JSON\",manifest46,1024);",
+        "    const bool coldPico46=mlen46>0 && mlen46<1024 && pico_retry::manifest(manifest46);",
+        "    XrResult extState46=XR_SUCCESS;"
+      ]
+    },
+    {
+      "at": 1165,
+      "remove": 2,
+      "insert": [
+        "        uint32_t n=0;auto query=p_EnumExt(layer,0,&n,nullptr);",
+        "        if(XR_FAILED(query)){if(!layer)extState46=query;return;}",
+        "        std::vector<XrExtensionProperties> ext(n,{XR_TYPE_EXTENSION_PROPERTIES});",
+        "        query=p_EnumExt(layer,n,&n,ext.data());",
+        "        if(XR_FAILED(query)){if(!layer)extState46=query;return;}"
+      ]
+    },
+    {
+      "at": 1170,
+      "remove": 0,
+      "insert": [
+        "    if(coldPico46 && pico_retry::transient(extState46)){",
+        "        LOG_ONCE(\"Space46: PICO runtime not yet available; waiting in the XR host\");",
+        "        return Run::Reconnect;",
+        "    }"
+      ]
+    },
+    {
       "at": 1180,
       "remove": 0,
       "insert": [
@@ -3474,16 +4082,23 @@
       ]
     },
     {
-      "at": 1192,
+      "at": 1193,
       "remove": 0,
       "insert": [
-        "    }",
         "    if(XR_FAILED(cr)&&picoController){",
         "        LOGW(\"RightPad31: PICO extension declined, retrying with standard controller profiles\");",
         "        picoController=false;",
         "        exts.erase(std::remove_if(exts.begin(),exts.end(),[&](const char* e){return !strcmp(e,picoExtension);}),exts.end());",
         "        ci.enabledExtensionCount=(uint32_t)exts.size();ci.enabledExtensionNames=exts.data();",
-        "        cr=p_CreateInstance(&ci,&g_inst);"
+        "        cr=p_CreateInstance(&ci,&g_inst);",
+        "    }"
+      ]
+    },
+    {
+      "at": 1199,
+      "remove": 1,
+      "insert": [
+        "    if (!Ok(cr, \"xrCreateInstance\")) return pico_retry::retry(coldPico46,first,cr) ? Run::Reconnect : Run::Fatal;"
       ]
     },
     {
@@ -3494,10 +4109,43 @@
       ]
     },
     {
-      "at": 1235,
-      "remove": 0,
+      "at": 1209,
+      "remove": 1,
       "insert": [
+        "    for(int tries=0;;++tries){",
+        "        const auto system46=p_xrGetSystem(g_inst,&sgi,&g_sys);",
+        "        if(XR_SUCCEEDED(system46))break;",
+        "        if(pico1146 && (system46==XR_ERROR_INSTANCE_LOST || system46==XR_ERROR_RUNTIME_UNAVAILABLE)){",
+        "            p_xrDestroyInstance(g_inst);g_inst=XR_NULL_HANDLE;",
+        "            return g_quitReq?Run::Quit:Run::Reconnect;",
+        "        }"
+      ]
+    },
+    {
+      "at": 1234,
+      "remove": 1,
+      "insert": [
+        "    const auto session46=p_xrCreateSession(g_inst,&sci,&g_sess);",
+        "    if(!Ok(session46,\"xrCreateSession\")){",
+        "        g_sess=XR_NULL_HANDLE;p_xrDestroyInstance(g_inst);g_inst=XR_NULL_HANDLE;",
+        "        return pico_retry::retry(pico1146,first,session46)?Run::Reconnect:Run::Fatal;",
+        "    }",
         "    rightActions.init(g_inst,g_sess,picoController);"
+      ]
+    },
+    {
+      "at": 1236,
+      "remove": 2,
+      "insert": [
+        "    rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;",
+        "    XrResult ref46=p_xrCreateReferenceSpace(g_sess,&rs,&g_local);",
+        "    if(XR_SUCCEEDED(ref46))ref46=p_xrCreateReferenceSpace(g_sess,&rs,&g_rawLocal);",
+        "    rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;",
+        "    if(XR_SUCCEEDED(ref46))ref46=p_xrCreateReferenceSpace(g_sess,&rs,&g_viewSpace);",
+        "    if(!Ok(ref46,\"xrCreateReferenceSpace\")||!g_local||!g_rawLocal||!g_viewSpace){",
+        "        DestroySession();p_xrDestroyInstance(g_inst);g_inst=XR_NULL_HANDLE;",
+        "        return pico1146 && pico_retry::transient(ref46) ? Run::Reconnect : Run::Fatal;",
+        "    }"
       ]
     },
     {
@@ -3505,6 +4153,37 @@
       "remove": 0,
       "insert": [
         "        rightActions.poll(g_inst,g_sess,g_running && g_state==XR_SESSION_STATE_FOCUSED);"
+      ]
+    },
+    {
+      "at": 1309,
+      "remove": 1,
+      "insert": [
+        "bool Ready() { return g_ready && g_running && !picoStartupWaiting; }",
+        "bool WaitingForHead46() { return g_running && picoStartupWaiting; }"
+      ]
+    },
+    {
+      "at": 1316,
+      "remove": 1,
+      "insert": [
+        "    vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO; vli.displayTime = base + lat;"
+      ]
+    },
+    {
+      "at": 1319,
+      "remove": 1,
+      "insert": [
+        "    if(!g_ready||!g_local||!g_running||picoStartupWaiting){ReleaseSRWLockExclusive(&g_locateLock);return false;}",
+        "    vli.space=g_local; bool ok = !picoStartupWaiting && XR_SUCCEEDED(p_xrLocateViews(g_sess, &vli, &vs, 2, &vc, v)) && vc == 2 && (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT);",
+        "    if (ok && pico1146 && g_systemName==\"pico\") ok = PicoStart::usable(v,vs.viewStateFlags);"
+      ]
+    },
+    {
+      "at": 1337,
+      "remove": 1,
+      "insert": [
+        "        if (g_sh.seq == s0) return g_ready && !picoStartupWaiting;"
       ]
     },
     {
@@ -3542,6 +4221,158 @@
       "at": 480,
       "remove": 1,
       "insert": []
+    }
+  ],
+  "vrs.cpp": [
+    {
+      "at": 0,
+      "remove": 3,
+      "insert": [
+        "// Space Pro crop-only VRS. Experimental build, activated by foveated = low."
+      ]
+    },
+    {
+      "at": 31,
+      "remove": 4,
+      "insert": []
+    },
+    {
+      "at": 36,
+      "remove": 12,
+      "insert": []
+    },
+    {
+      "at": 59,
+      "remove": 6,
+      "insert": [
+        "",
+        "// PICO Space Pro. Never touch the geometry, depth, viewport, cull box,",
+        "// masks in the opposite eye or main camera. Keep paired immutable maps alive.",
+        "#include \"Space42Mask.h\"",
+        "Pending pairMap[2]{};",
+        "volatile LONG ready=0, binds[2]{};",
+        "bool upload(unsigned W,unsigned H,int eye) {",
+        "    unsigned tw=(W+g_tile-1)/g_tile, th=(H+g_tile-1)/g_tile;",
+        "    unsigned pitch=(tw+255)&~255u;",
+        "    std::vector<uint8_t> data((size_t)pitch*th,0);",
+        "    unsigned coarse=0;",
+        "    for(unsigned x=0;x<tw;x++){",
+        "        if(!space42::hidden(W,g_tile,x,eye))continue;",
+        "        coarse+=std::min(g_tile,W-x*g_tile);",
+        "        for(unsigned y=0;y<th;y++)data[(size_t)y*pitch+x]=kRate2x2;"
+      ]
+    },
+    {
+      "at": 66,
+      "remove": 37,
+      "insert": [
+        "    if(!coarse)return false;"
+      ]
+    },
+    {
+      "at": 115,
+      "remove": 1,
+      "insert": [
+        "    void* m = nullptr; if(FAILED(up->Map(0,nullptr,&m))||!m){up->Release();img->Release();return false;} memcpy(m, data.data(), data.size()); up->Unmap(0, nullptr);"
+      ]
+    },
+    {
+      "at": 129,
+      "remove": 1,
+      "insert": [
+        "        if(FAILED(l->Close())){l->Release();a->Release();fence->Release();up->Release();img->Release();return false;}"
+      ]
+    },
+    {
+      "at": 132,
+      "remove": 1,
+      "insert": [
+        "        if(FAILED(g_gameQueue->Signal(fence,1)))return false;"
+      ]
+    },
+    {
+      "at": 135,
+      "remove": 7,
+      "insert": [
+        "",
+        "    pairMap[eye]={img,up,a,l,fence,W,H,1,false};",
+        "    LOGI(\"Space42 VRS eye %d scene %ux%u coarse strip %u guard >=64\",eye,W,H,coarse);"
+      ]
+    },
+    {
+      "at": 144,
+      "remove": 17,
+      "insert": [
+        "bool spaceFov(){",
+        " xr::Pose p[2];xr::Fov f[2];",
+        " if(!xr::LatestPoses(p,f,nullptr))return false;",
+        " for(int i=0;i<2;i++){",
+        "   if(!(fabsf(f[i].left+(i?.741740525f:.916273415f))<.00005f &&",
+        "        fabsf(f[i].right-(i?.916273415f:.741740525f))<.00005f &&",
+        "        fabsf(f[i].up-.752371311f)<.00005f && fabsf(f[i].down+.752371311f)<.00005f))return false;",
+        " }",
+        " return true;"
+      ]
+    },
+    {
+      "at": 162,
+      "remove": 11,
+      "insert": [
+        "} // anonymous namespace",
+        "void Update(){",
+        " unsigned w,h,tw,th,aw,ah;",
+        " bool use=g_set.foveated==1 && g_set.cullMargin==1.f && g_set.vrMode==MODE_STEREO && !g_set.swapEyes &&",
+        "    fabsf(g_set.aerAlignH)<.00001f && fabsf(g_set.aerAlignV)<.00001f &&",
+        "    g_device && xr::Ready() && VrStableMs()>5000 && !GraphicsChanging() && Supported() &&",
+        "    SceneRenderSize(&w,&h) && w>1600 && h>1400 && spaceFov();",
+        " if(use){",
+        "   VrTargetSize(&tw,&th);VrEyeSize(&aw,&ah);",
+        "   use=UpscalerActive() && tw==aw && th==ah && abs(int(3*w)-int(2*aw))<=6 && abs(int(3*h)-int(2*ah))<=6 && fabsf(float(w)/h-1.17431f)<.003f;",
+        " }",
+        " if(!use){InterlockedExchange(&ready,0);return;}",
+        " static bool tried=false;",
+        " if(!tried){",
+        "   tried=true;",
+        "   if(!upload(w,h,0) || !upload(w,h,1))return;",
+        " }",
+        " for(auto& m:pairMap){",
+        "   if(!m.img || m.W!=w || m.H!=h || m.fence->GetCompletedValue()!=1){InterlockedExchange(&ready,0);return;}",
+        "   if(m.up){m.up->Release();m.l->Release();m.a->Release();m.up=nullptr;}",
+        " }",
+        " if(!InterlockedExchange(&ready,1)) LOGI(\"Space42 VRS active both eyes\");",
+        "}",
+        "void OnBind(ID3D12GraphicsCommandList* list,bool eyeSize3D,int* state,unsigned w,unsigned h){",
+        " ID3D12Resource* img=nullptr;",
+        " int e=-1;",
+        " if(eyeSize3D && g_set.foveated==1 && InterlockedCompareExchange(&ready,0,0) && VrStableMs()>5000 && !GraphicsChanging()){",
+        "    auto pass=VrTwinPass();",
+        "    if(pass.valid()){",
+        "        e=pass.eye;auto& m=pairMap[e];",
+        "        if(m.W==w && m.H==h && pass.same(VrTwinPass()))img=m.img;",
+        "    }",
+        " }",
+        " bool want=img!=nullptr;"
+      ]
+    },
+    {
+      "at": 185,
+      "remove": 1,
+      "insert": [
+        "        *state = 1; InterlockedIncrement(&c_applied);InterlockedIncrement(&binds[e]);"
+      ]
+    },
+    {
+      "at": 192,
+      "remove": 2,
+      "insert": [
+        "",
+        "long Applied(){",
+        " long l=InterlockedExchange(&binds[0],0),r=InterlockedExchange(&binds[1],0);",
+        " if(l||r)LOGI(\"Space42 VRS geometry binds L %ld R %ld\",l,r);",
+        " return InterlockedExchange(&c_applied,0);",
+        "}",
+        "} // namespace"
+      ]
     }
   ]
 }

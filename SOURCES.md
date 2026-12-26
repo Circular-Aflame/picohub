@@ -4,11 +4,15 @@
 | --- | --- | --- |
 | BerZerker96 | [Dragon's Dogma 2 VR](https://github.com/BerZerker96/Dragons-Dogma-2-VR) · [v1.2 发布页](https://github.com/BerZerker96/Dragons-Dogma-2-VR/releases/tag/v1.2) | 1.0.0-beta70 源码、OpenXR 加载器及 REFramework 就绪插件 |
 | But-Frog | [DD2gether](https://github.com/But-Frog/dd2-together-release) · [Alpha 发布页](https://github.com/But-Frog/dd2-together-release/releases/tag/alpha) | Windows Alpha 0.33.8 联机启动器、角色管理、Lua 脚本及随附依赖 |
-| praydog | [REFramework](https://github.com/praydog/REFramework) | 采用联机包提供的 dinput8.dll，版本 d1461375 |
+| praydog | [REFramework](https://github.com/praydog/REFramework) | 联机 VR 单独使用 [Nightly 01480 · d8f215ac](https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52) 的 REFramework.zip 内的 dinput8.dll，不叠装原生 VR 组件 |
 | TsudaKageyu | [MinHook](https://github.com/TsudaKageyu/minhook/tree/c3fcafdc10146beb5919319d0683e44e3c30d537) | DD2VR 的构建依赖 |
 | Khronos Group | [OpenXR SDK 1.1.65](https://github.com/KhronosGroup/OpenXR-SDK/tree/release-1.1.65) | 编译所需的 OpenXR 头文件 |
 | Omar Cornut 及贡献者 | [Dear ImGui](https://github.com/ocornut/imgui) | 使用 DD2VR 源码包附带的版本 |
 | Chris Wellons | [w64devkit 2.12.0](https://github.com/skeeto/w64devkit/releases/tag/v2.12.0) | Windows 本地编译工具链，需单独安装 |
+
+## DD2 联机入口
+
+PicoTogether 是本仓库的中文界面。安装时在玩家自己的电脑编译，链接 But-Frog 发布包内的 DD2CoopLauncher.Core、Riftkeeper.Core 和 Steamworks.NET，继续使用原联机协议、存档和战役服务。游戏文件、上游二进制包和玩家档案不随源码分发。有关改动见[修改记录](CHANGELOG.md)，下载地址和校验值见 [Build.ps1](games/dd2/Build.ps1)。
 
 ## DD2 角色预设
 

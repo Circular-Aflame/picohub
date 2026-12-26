@@ -10,7 +10,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or ![Environment]::Is64BitProcess){throw 'Windows x64 required'}
-if(Get-Process DD2,DD2gether -ErrorAction SilentlyContinue){throw 'Exit DD2 and DD2gether first'}
+if(Get-Process DD2,DD2gether,PicoTogether -ErrorAction SilentlyContinue){throw 'Exit DD2 and DD2gether first'}
+if(!(Get-Command dotnet.exe -ErrorAction SilentlyContinue) -or !(& dotnet --list-sdks |Where-Object {$_ -match '^9\.'})){throw '请先安装微软 .NET 9 x64 SDK，再运行安装。'}
 $Game=(Get-Item -LiteralPath $Game).FullName.TrimEnd('\')
 $Save=(Get-Item -LiteralPath $Save).FullName.TrimEnd('\')
 $Runtime=(Get-Item -LiteralPath $Runtime).FullName
@@ -28,14 +29,21 @@ $stage=$Target+'.building-'+[guid]::NewGuid().ToString('N')
 $work=Join-Path $env:TEMP ('PicoHub-DD2-'+[guid]::NewGuid().ToString('N'))
 Write-Host "Build directory $work"
 & "$PSScriptRoot\Build.ps1" -Work $work -Cache $Cache -Toolchain $Toolchain
+& "$PSScriptRoot\BuildLauncher.ps1" -Work $work
 $null=New-Item -ItemType Directory -Path $stage,"$stage\Backup","$stage\VRProfile"
 $loader="$stage\Launcher"
 $vr="$stage\VRProfile"
 Copy-Item -LiteralPath "$work\coop\DD2gether" -Destination $loader -Recurse
+$client=[ordered]@{}
+foreach($name in 'PicoTogether.deps.json','PicoTogether.dll','PicoTogether.runtimeconfig.json','PicoTogether.exe'){
+    Copy-Item -LiteralPath "$work\quick\$name" -Destination $stage
+    $client[$name]=(Get-FileHash -LiteralPath "$stage\$name").Hash
+    if($name -ne 'PicoTogether.exe'){Copy-Item -LiteralPath "$stage\$name" -Destination $loader}
+}
 $null=New-Item -ItemType Directory -Path "$loader\data" -Force
 @{dd2_root=$Game;auto_sync_on_launch=$false}|ConvertTo-Json|Set-Content "$loader\data\coop_config.json" -Encoding utf8NoBOM
 foreach($folder in 'reframework','lua','socket','mime'){Copy-Item -LiteralPath "$loader\payload\$folder" -Destination $vr -Recurse}
-Copy-Item "$loader\dinput8.dll","$work\dxgi.dll" -Destination $vr
+Copy-Item "$work\rf\dinput8.dll","$work\dxgi.dll" -Destination $vr
 Copy-Item "$work\vr\mod\DD2VR" $vr -Recurse
 Copy-Item "$work\vr\mod\reframework\plugins" "$vr\reframework" -Recurse
 Copy-Item "$PSScriptRoot\SkipStartup.lua" "$vr\reframework\autorun\PicoHub_SkipStartup.lua"
@@ -59,16 +67,21 @@ foreach($k in $graphics.Keys){
  if($ini -match $pattern){$ini=$ini -replace $pattern,($k+'='+$graphics[$k])}else{Write-Warning "Setting absent: $k"}
 }
 [IO.File]::WriteAllText("$vr\config.ini",$ini)
-@{game=$Game;save=$Save;runtime=$Runtime;vrHash=(Get-FileHash "$vr\dxgi.dll").Hash}|ConvertTo-Json|Set-Content "$stage\install.json"
-Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickVR.cmd","$PSScriptRoot\QuickVR-4K.cmd" $stage
+# Keep scalar fields for existing appearance tools that read Dictionary<string,string>.
+$manifest=[ordered]@{schema='49';game=$Game;save=$Save;runtime=$Runtime;vrHash=(Get-FileHash "$vr\dxgi.dll").Hash}
+foreach($file in $client.Keys){$manifest[$file]=$client[$file]}
+$manifest|ConvertTo-Json|Set-Content "$stage\install.json"
+Copy-Item "$PSScriptRoot\Profile.ps1","$PSScriptRoot\SessionReport.ps1","$PSScriptRoot\README.md","$PSScriptRoot\QuickVR.ps1","$PSScriptRoot\QuickGraphics.ps1","$PSScriptRoot\QuickVR.cmd","$PSScriptRoot\QuickVR-4K.cmd" $stage
 Copy-Item "$stage\QuickVR.cmd" "$stage\PlayVR.cmd"
 foreach($mode in 'Check','Restore','SelfTest','VerifyInstall'){
  '@echo off',('pwsh.exe -NoProfile -File "%~dp0Profile.ps1" -Mode '+$mode),'if errorlevel 1 pause'|Set-Content "$stage\$mode.cmd" -Encoding ascii
 }
 & "$PSScriptRoot\appearance\Install.ps1" -Target $stage -Auto
+& "$stage\QuickGraphics.ps1" -Profile $vr
 & "$stage\Profile.ps1" -Mode Check
+& "$stage\QuickVR.ps1" -Preview
 & "$stage\Profile.ps1" -Mode SelfTest -Stereo
 if(Test-Path -LiteralPath $Target){throw 'Destination already exists'}
 [IO.Directory]::Move($stage,$Target)
-Write-Host "入口 $Target\QuickVR.cmd   $Target\Appearance.cmd"
+Write-Host "入口 $Target\PicoTogether.exe   $Target\Appearance.cmd"
 Write-Host "The build folder can now be removed manually: $work"

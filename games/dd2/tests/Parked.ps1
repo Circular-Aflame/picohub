@@ -2,6 +2,7 @@
 # Exercise the exact profile verifier against disposable copies of the pinned payload.
 param([Parameter(Mandatory)][string]$Build)
 $ErrorActionPreference='Stop'
+$VR=$false
 $launcher=Join-Path $Build 'coop\DD2gether'
 $file=Join-Path (Split-Path $PSScriptRoot) 'Profile.ps1'
 $ast=[Management.Automation.Language.Parser]::ParseFile($file,[ref]$null,[ref]$null)
@@ -19,6 +20,10 @@ try{
     $on="$temp\reframework\autorun"
     $off="$temp\reframework\autorun_dd2gether_off"
     [void][IO.Directory]::CreateDirectory($off)
+    Test-CoopFiles $temp
+    $VR=$true
+    Expect-Rejection
+    Copy-Item -LiteralPath "$Build\rf\dinput8.dll" -Destination $temp -Force
     Test-CoopFiles $temp
     Move-Item -LiteralPath "$on\coop_controller.lua" -Destination $off
     Expect-Rejection

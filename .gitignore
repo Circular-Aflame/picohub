@@ -5,6 +5,10 @@
 **/Backup/
 **/Hold/
 **/Launcher/
+!/games/dd2/launcher/
+/games/dd2/launcher/*
+!/games/dd2/launcher/*.cs
+!/games/dd2/launcher/PicoTogether.csproj
 **/VRProfile/
 **/Test-*/
 **/win64_save/

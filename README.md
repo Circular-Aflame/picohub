@@ -4,11 +4,11 @@
 
 | 游戏 | 当前版本 | 入口 |
 | --- | --- | --- |
-| 龙之信条 2 | main · Stereo41 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
+| 龙之信条 2 | Still49 · DD2gether + DD2VR | [两人开局、安装和验收](games/dd2/README.md) |
 
 **[DD2 角色预设与 JSON 导入](games/dd2/appearance/README.md)**　新安装运行 `games/dd2/Setup.cmd`。已有安装运行 `games/dd2/SetupAppearance.cmd`。准备好作者原包后会自动识别并校验。安装后从 `PicoHub-DD2/Appearance.cmd` 打开。
 
-Stereo41 仅保留同帧双眼，常规档申请 DLSS 质量模式，另有 4K 测试入口。包含远景地形、光斑、清晰度和植被设置更新。准备好依赖后可用 games/dd2/Setup.cmd 安装，以后只开 QuickVR.cmd。双方各自创建角色，房主维护一份共享战役。任务已有同步机制，双人完整通关仍待验证。PICO Studio 控制台和头显副屏工具仍属于本机项目。
+**联机 VR**　安装时运行 games/dd2/Setup.cmd，以后双击 PicoTogether.exe。普通对话保持第三人称机位，保留头部追踪。两人各自选角色，由房主管理共享战役。整场双人战役尚未实测。查看[电脑模拟器与安装测试结果](games/dd2/TESTING.md)。PICO Studio 控制台和头显副屏工具仍属于本机项目。
 
 ## PICO Studio 独立工具
 

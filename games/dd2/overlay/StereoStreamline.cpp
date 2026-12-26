@@ -10,6 +10,7 @@
 #include "compositor.h"
 #include "StereoStreamline.h"
 #include "CutRetry.h"
+#include "PairGuard49.h"
 #include "streamline/sl.h"
 #include "streamline/sl_dlss.h"
 #include "streamline/sl_matrix_helpers.h"
@@ -36,10 +37,12 @@ struct Guard {
 struct PassState {
     twin::Pass pass{};
     unsigned tags=0;
-    bool constants=false,options=false,evaluated=false;
+    bool constants=false,options=false,evaluated=false,blocked=false;
     void* exposure=nullptr;
 };
 PassState passes[32]{};
+PairGuard49 guard49{};
+bool forgetOnNext49=false;
 PassState& Entry(twin::Pass pass){
     auto& item=passes[pass.seq%32];
     if(!item.pass.same(pass)){item={};item.pass=pass;}
@@ -206,7 +209,18 @@ sl::Result Evaluate(sl::Feature feature,const sl::FrameToken& frame,const sl::Ba
       if(pass.eye==1){auto& left=passes[(pass.seq-1)%32];
         valid=valid && left.pass.valid() && left.pass.seq+1==pass.seq && left.pass.epoch==pass.epoch && left.pass.eye==0;
         static CutRetry retry;
-        if(!valid && retry.hold(originalView && found==1,pass.eye,entry.tags,entry.constants,entry.options,
+        guard49.observe(pass.epoch,start25);
+        if(entry.blocked &&
+           originalView && found==1 && left.pass.valid() && left.pass.seq+1==pass.seq && left.pass.epoch==pass.epoch && left.pass.eye==0){
+            // Another worker can report completion later for the same bad pass.
+            // It is still ineligible for display.
+            discard=true;
+        }else if(!valid && guard49.retry(pass.seq,originalView && found==1,
+                 left.pass.valid() && left.pass.eye==0 && left.pass.seq+1==pass.seq,left.pass.epoch==pass.epoch,entry.tags,
+                 left.constants,left.evaluated,!!left.exposure,!!entry.exposure,entry.constants,entry.options)){
+            discard=true;
+            LOGW("Still49: delayed DLSS options at scene entry, reject both eyes of pass %llu",(unsigned long long)pass.seq);
+        }else if(!valid && retry.hold(originalView && found==1,pass.eye,entry.tags,entry.constants,entry.options,
             left.pass.valid() && left.pass.eye==0 && left.pass.seq+1==pass.seq,left.pass.epoch==pass.epoch,
             left.evaluated,!!left.exposure,!!entry.exposure)){
             discard=true;left.evaluated=false;entry.evaluated=false;history[0]={};history[1]={};
@@ -221,11 +235,21 @@ sl::Result Evaluate(sl::Feature feature,const sl::FrameToken& frame,const sl::Ba
             LOGW("Pair25 held epoch %u tick %llu missing exposure L=%d R=%d attempt %u",pass.epoch,(unsigned long long)left.pass.seq,!left.exposure,!entry.exposure,pairs25);
         }else{
             valid=valid && left.evaluated && left.exposure && entry.exposure==left.exposure;
-            if(valid)retry.waiting=false;
+            if(valid){
+                retry.waiting=false;
+                if(!guard49.synced && guard49.drops)LOGI("Still49: full pair recovered epoch %u tick %llu after %u drops",pass.epoch,(unsigned long long)pass.seq,guard49.drops);
+                guard49.accepted();
+            }
             if(valid && pairs25){
                LOGI("Pair25 exposure tags restored epoch %u tick %llu after %u held",pass.epoch,(unsigned long long)left.pass.seq,pairs25);
                pairs25=0;
             }
+        }
+        if(discard){
+            guard49.block(pass.seq);
+            left.blocked=entry.blocked=true;
+            left.evaluated=entry.evaluated=false;
+            history[0]={};history[1]={};forgetOnNext49=true;
         }
       }
     }
@@ -234,7 +258,8 @@ sl::Result Evaluate(sl::Feature feature,const sl::FrameToken& frame,const sl::Ba
       Fault("DLSS pass missing matching options, constants, resource tags or common exposure");
     }
     auto result=evaluate(feature,frame,(pass.eye==1 && found==1 && originalView)?mappedInputs:inputs,count,cmd);
-    {Guard guard;Entry(pass).evaluated=valid && !discard && result==sl::Result::eOk;
+    {Guard guard;auto& done=Entry(pass);
+      done.evaluated=valid && !discard && !done.blocked && result==sl::Result::eOk;
       if(pass.eye==1 && found==1 && originalView){lastRightEvaluation=pass.seq;if(result==sl::Result::eOk)rightAllocated=true;}}
     if(result!=sl::Result::eOk)Fault("per-eye DLSS evaluation failed");
     static LONG evaluations[2]{};
@@ -283,13 +308,16 @@ void BeginPass(){
     Guard guard;
     allowed={};
     if(!pass.valid()){allowedPair=0;return;}
-    if(pass.eye==0)allowedPair=geometry?pass.seq:0;
+    if(pass.eye==0){
+        allowedPair=geometry?pass.seq:0;
+        if(forgetOnNext49){history[0]={};history[1]={};forgetOnNext49=false;}
+    }
     if(allowedPair && pass.seq==allowedPair+uint64_t(pass.eye))allowed=pass;
 }
 bool PassOK(uint64_t seq,uint32_t epoch,int eye){
     Guard guard;
     const auto& entry=passes[seq%32];
-    return !Faulted() && entry.pass.valid() && entry.pass.seq==seq && entry.pass.epoch==epoch && entry.pass.eye==eye && entry.evaluated;
+    return !Faulted() && entry.pass.valid() && entry.pass.seq==seq && entry.pass.epoch==epoch && entry.pass.eye==eye && entry.evaluated && !entry.blocked;
 }
 void NoteCopy(uint64_t seq,uint64_t fence){
     Guard guard;lastCopySeq=seq;lastCopyFence=fence;

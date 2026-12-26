@@ -5,18 +5,18 @@
 #include <string>
 #include <algorithm>
 #include "vrmath.h"
+#include "HudOcclusion.h"
 namespace layout {
-enum Id { Camera, Map, Skills, Orders, Other, Pawn, Enemy, Dialogue, Interact, Count };
-constexpr int TargetRing=-4;
+enum Id { Camera, Map, Skills, Orders, Other, Pawn, Enemy, Dialogue, Interact, TargetRing, Count };
 inline const char* label(int id){
-    static const char* names[]={"Camera","Minimap","Skills","Orders","HP / HUD","Pawn tags","Enemy HP","Dialogue","Interact"};
+    static const char* names[]={"Camera","Minimap","Skills","Orders","HP / HUD","Pawn tags","Enemy HP","Dialogue","Interact","Target"};
     return names[id];
 }
-inline bool plate(int id){return id==Pawn||id==Enemy;}
+inline bool plate(int id){return id==Pawn||id==Enemy||id==TargetRing;}
 // Unknown views include selection rectangles drawn separately from text.
 // Only move confirmed gameplay groups out of the shared native canvas.
 inline bool statusHud(const std::string& id){
-    return id=="ui020901" || id=="ui021701" || id=="ui021902" || id=="ui022401";
+    return id=="ui020901" || id=="ui021701" || id=="ui021902";
 }
 struct MenuFlow {
     bool flat=false;
@@ -47,19 +47,45 @@ inline void setRoom(Room r){
     AcquireSRWLockExclusive(&roomLock);room=r;ReleaseSRWLockExclusive(&roomLock);
 }
 struct Item { float x,y,z,size; };
+// Use the same effective radius for the guide, gaze-centering, preview and
+// live HUD. Keep the stored radius untouched until the user edits distance.
+inline bool nearHud(int id){return id==Other || id==Interact || id==Dialogue;}
+inline Item presented(int id,Item a){
+    if(nearHud(id))a.z=std::min(a.z,hudDepth::DialogueLimit);
+    return a;
+}
 struct Profile {
     // Camera: offsets in metres and maximum walking interval in metres.
     // Windows use azimuth and elevation (radians), radius (m), size.
     // Actor labels keep local offsets in metres.
-    Item row[Count]={{.78868f,.25080f,-1.64996f,15.f},{-.63565f,.49490f,6.f,2.f},
-        {-.65261f,.24675f,6.f,2.f},{-.39539f,.50156f,6.f,1.55144f},{-.64695f,.32769f,6.f,1.12118f},
-        {0,.50895f,0,.68f},{.10718f,.51434f,0,.80f},{.09958f,-.01225f,3.2f,1.f},{0,-.25f,3.2f,1.05f}};
+    Item row[Count]={{.78868f,.25080f,-1.64996f,15.f},{-.49365f,.44290f,6.f,2.f},
+        {-.51061f,.19475f,6.f,2.f},{-.25339f,.44956f,6.f,1.55144f},{-.50495f,.27569f,6.f,1.12118f},
+        {0,.50895f,0,.68f},{.10718f,.51434f,0,.80f},{.09958f,-.01225f,3.2f,1.f},{0,-.25f,3.2f,1.05f},{0,0,0,1}};
     float tilt=0.f;
     bool centered=false;
     int clear=1;
     float cinema=0; // zero inherits the DD2VR screen setting
     float distance(float fallback)const{return cinema>0?cinema:fallback;}
 };
+// The old block was laid out in the left eye only. With Space Pro's
+// asymmetric frusta a central head pose clipped the right-eye map and skill
+// text. Keep all four angular offsets relative to one another. Do not steer
+// with head pose, clamp individual eyes or migrate a customized block.
+inline constexpr Item legacyDock[4]={{-.63565f,.49490f,6.f,2.f},
+        {-.65261f,.24675f,6.f,2.f},{-.39539f,.50156f,6.f,1.55144f},{-.64695f,.32769f,6.f,1.12118f}};
+inline bool dockMatches(const Profile& a,const Item* ref){
+    for(int i=Map;i<=Other;++i){
+        const auto& x=a.row[i];const auto& y=ref[i-Map];
+        if(fabsf(x.x-y.x)>.000004f || fabsf(x.y-y.y)>.000004f ||
+           fabsf(x.z-y.z)>.000004f || fabsf(x.size-y.size)>.000004f)return false;
+    }
+    return true;
+}
+inline void upgradeDock(Profile& a){
+    if(!dockMatches(a,legacyDock))return;
+    const Profile safe{};
+    for(int i=Map;i<=Other;++i)a.row[i]=safe.row[i];
+}
 struct Surface { Vec3 center,right,up; };
 struct Tag {Vec3 anchor{}; float u=0,v=0;};
 struct Widget {
@@ -67,7 +93,9 @@ struct Widget {
     bool locate(const float* canvas,Vec3 p,bool prompt){
         if(!(canvas[0]>16 && canvas[1]>16 && p.x>1.f && p.x<canvas[0] && p.y>0 && p.y<canvas[1]))return false;
         const float y=(1.f-2.f*p.y/canvas[1])*canvas[0]/canvas[1];
-        if(!(fabsf(y)<1.1f))return false;
+        // A valid 16:9 control can occupy the entire source canvas.
+        // 1.1 discarded the top and bottom 19% and moved it to the origin.
+        if(!std::isfinite(y) || !(canvas[0]/canvas[1]<=3.f))return false;
         u=2.f*p.x/canvas[0]-1.f+(prompt?.14f:0.f);
         v=y;
         return true;
@@ -94,6 +122,9 @@ inline void bound(Item& a,int id) {
     if(id==Camera){
         a.x=clamp(a.x,-.90f,.90f); a.y=clamp(a.y,-.85f,.80f);
         a.z=clamp(a.z,-4.45f,2.4f); a.size=clamp(a.size,15.f,30.f);
+    }else if(id==TargetRing){
+        a.x=clamp(a.x,-.15f,.15f);a.y=clamp(a.y,-.15f,.15f);
+        a.z=0; a.size=clamp(a.size,.55f,1.60f);
     }else if(plate(id)){
         a.x=clamp(a.x,-.7f,.7f);a.y=clamp(a.y,-.75f,1.2f);
         a.z=0; a.size=clamp(a.size,.4f,1.25f);
@@ -112,9 +143,10 @@ inline volatile LONG screenMM=4000;
 inline float screenDefault(){return InterlockedCompareExchange(&screenMM,0,0)*.001f;}
 inline volatile LONG ready=0, blocked=-1, editing=0, serial=0;
 inline volatile LONG titleSeen=0;
+inline volatile LONG rightHandGuide=0;
 inline bool open(){return InterlockedCompareExchange(&editing,0,0)!=0;}
 constexpr int strip=380,tileSize=256;
-static_assert(strip+tileSize*2<=900 && Count<=9);
+static_assert(strip+tileSize*2<=900 && Count<=11 && tileSize*5<=1280);
 enum class Hint { None, Welcome, Release, Saved, Cancel, TimedOut, Reset, Centered, Shoulder,
     Located, NoPose, Tilt, Near, Far, Limit, Waiting, Writing, Photo, PhotoFailed, Busy,
     ExitFailed, Closing, Picture, PadOff, PadSeen, PadInput };
@@ -174,12 +206,13 @@ inline Profile load(){
     }
     if(!f) return a;
     bool ok=true;
-    for(int i=0;i<(version==1?5:version<4?int(Interact):int(Count));i++){
+    for(int i=0;i<(version==1?5:version<4?int(Interact):int(TargetRing));i++){
         auto& r=a.row[i];
         if(fscanf(f,"%f %f %f %f",&r.x,&r.y,&r.z,&r.size)!=4 ||
            !std::isfinite(r.x)||!std::isfinite(r.y)||!std::isfinite(r.z)||!std::isfinite(r.size)){ok=false;break;}
         if(version<3){
-            auto base=Profile{}.row[i];
+            // Older translations were authored for a different canvas. Preserve the established v1/v2 conversion here.
+            auto base=i>=Map&&i<=Other?legacyDock[i-Map]:Profile{}.row[i];
             if(i==Camera)r.size=base.size;
             else if(!plate(i)){
                 // Different coordinate system. Do not inherit off-screen
@@ -198,8 +231,14 @@ inline Profile load(){
         if(fscanf(f,"%d",&clear)==1 && clear>=0 && clear<=2)a.clear=clear;
         float dist=0;
         if(fscanf(f,"%f",&dist)==1 && std::isfinite(dist) && dist>=1 && dist<=10)a.cinema=dist;
+        // Optional extension after the original v4 records. Old clients ignore it.
+        Item ring{0,0,0,1};
+        if(fscanf(f," ring %f %f %f",&ring.x,&ring.y,&ring.size)==3 &&
+          std::isfinite(ring.x)&&std::isfinite(ring.y)&&std::isfinite(ring.size)){
+            bound(ring,TargetRing);a.row[TargetRing]=ring;
+        }
     }
-    fclose(f);return ok?a:Profile{};
+    fclose(f);if(ok && version>=3)upgradeDock(a);return ok?a:Profile{};
 }
 inline bool save(const Profile& a){
     const auto path=file(),tmp=path+L".tmp";
@@ -207,8 +246,13 @@ inline bool save(const Profile& a){
     FILE *f=_wfopen(tmp.c_str(),L"wb");
     if(!f)return false;
     bool ok=true;
-    for(auto r:a.row) if(fprintf(f,"%.5f %.5f %.5f %.5f\n",r.x,r.y,r.z,r.size)<0)ok=false;
+    // A camera-only save must not relocate the stable client's original dock.
+    const Profile safe{};
+    const bool factory=dockMatches(a,&safe.row[Map]);
+    for(int i=0;i<TargetRing;i++){const auto r=factory&&i>=Map&&i<=Other?legacyDock[i-Map]:a.row[i]; if(fprintf(f,"%.5f %.5f %.5f %.5f\n",r.x,r.y,r.z,r.size)<0)ok=false;}
     if(fprintf(f,"%.2f %d\n%d\n%.3f\n",a.tilt,a.centered?1:0,a.clear,a.cinema)<0)ok=false;
+    const auto ring=a.row[TargetRing];
+    if(fprintf(f,"ring %.5f %.5f %.5f\n",ring.x,ring.y,ring.size)<0)ok=false;
     if(fclose(f)!=0)ok=false;
     return ok && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
 }

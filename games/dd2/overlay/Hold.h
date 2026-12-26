@@ -7,7 +7,31 @@ inline bool HoloStick(int x,int y,bool wasDown) {
     const long long edge=wasDown?6000:7850;
     return 1LL*x*x+1LL*y*y >= edge*edge;
 }
+namespace walkview {
+inline volatile LONG stick=0;
+inline LONG packed(short x,short y){return LONG(unsigned(WORD(x))|(unsigned(WORD(y))<<16));}
+struct Continuous {
+    float correction=0;
+    LONG previous=0;
+    LONG sample(LONG raw,bool interval,bool clear,Vec3 before,Vec3 after) {
+        int x=short(raw&65535),y=short(unsigned(raw)>>16);
+        int a=short(previous&65535),b=short(unsigned(previous)>>16);
+        // Only preserve the currently held direction. Re-aiming, releasing
+        // or explicitly rotating the rig returns control to the new view.
+        if(clear || !HoloStick(x,y,true)){previous=0;correction=0;return 0;}
+        float dot=float(x)*a+float(y)*b,cross=float(x)*b-float(y)*a;
+        if(previous && (dot<=0.f || fabsf(cross)>.14f*dot)){previous=0;correction=0;}
+        if(interval){
+            float d=atan2f(before.x*after.z-before.z*after.x,before.x*after.x+before.z*after.z);
+            if(std::isfinite(d)){correction=remainderf(correction+d,6.283185307f);previous=raw;}
+        }
+        return lroundf(correction*100000.f);
+    }
+};
+}
 struct Observation {
+    walkview::Continuous travel{};
+    LONG offset=0;
     bool active=false, valid=false, held=false, armed=false, settling=false;
     bool turnHeld=false, turnReady=false, turning=false, turnCut=false;
     bool hasRoot=false, stepCut=false, located=false;
@@ -22,6 +46,23 @@ struct Observation {
     float tilt=0;
     bool centered=false,zoomCut=false,recallDown=false;
     bool recallCut=false,behindActor=false;
+    bool cellShift=false,haveSample=false;
+    Vec3 sampleRoot{};
+    // A world origin change is not a teleport. Translate EVERY stored world
+    // position in the same camera tick, with the heading and pin unchanged.
+    bool shiftCell(Vec3 origin){
+        Vec3 prev=sampleRoot; sampleRoot=origin;
+        bool had=haveSample; haveSample=true;
+        if(!had || !valid || !rigValid)return false;
+        Vec3 d=origin-prev;
+        auto cell=[](float x){return fabsf(fabsf(x)-128.f)<2.5f?copysignf(128.f,x):0.f;};
+        Vec3 shift{cell(d.x),cell(d.y),cell(d.z)};
+        if(Len(shift)==0 || Len(d-shift)>3.f)return false;
+        startRoot=startRoot+shift; rigRoot=rigRoot+shift;native=native+shift;
+        SetCol(displayed,3,Col(displayed,3)+shift,1);
+        if(pinned)SetCol(stable,3,Col(stable,3)+shift,1);
+        return true;
+    }
     float actorYaw=NAN;
     Vec3 root{}, native{}, lastBack{}, turnFrom{};
     // Calibrate the level rig once. Never integrate drift from the game's follow camera.
@@ -32,7 +73,7 @@ struct Observation {
     // Decide before the FrameRecord is published. A single discontinuity
     // covers both axes so the AER compositor can wait for a matching pair.
     bool begin(bool available,int sticks,double now,bool found,Vec3 origin,int ground=-1,
-               float heading=NAN,bool recenter=false) {
+               float heading=NAN,bool recenter=false,bool interacting=false) {
         if(!available){
             bool release=held || turnHeld || airborne;
             *this=Observation{};
@@ -49,6 +90,7 @@ struct Observation {
         camera=next;tilt=config.values.tilt;centered=config.values.centered;
         stepCut=false;
         if(!found)located=false;
+        cellShift=found && shiftCell(origin);
         hasRoot=found;
         root=origin;
         actorYaw=heading;
@@ -105,6 +147,10 @@ struct Observation {
             pinned=false;repin=guarded;rigRoot=startRoot=root;
             located=true;lastStep=now;recallCut=true;return true;
         }
+        // A press near an interaction prompt can acknowledge a talk BEFORE
+        // DD2 installs the controller. Do not fire a pending stop or turn
+        // while this short request is in flight. Do not swallow the button.
+        if(interacting && !down && !right && (held || turnHeld))return false;
         if(turnHeld){
             if(right || now-lastTurn<.075 || (turning && now-lastTurn<.225)) return false;
             // If walking stopped at the same time, merge both releases.
@@ -173,7 +219,10 @@ struct Observation {
         Vec3 p=Col(base,3),u=Col(base,1),b=Col(base,2);
         Vec3 delta=p-(root+Vec3{0,1.40f,0});
         float z=Dot(delta,b),y=Dot(delta,u);
-        float fade=std::clamp((z-1.25f)/1.25f,0.f,1.f)*std::clamp((10.f-z)/2.f,0.f,1.f);
+        // The user's close-up rig can be only 0.75 m behind the root. A
+        // fade ending at 2.5 m made the selected tilt vanish at this range.
+        // Keep the near plane behind the player, even on a steep close orbit.
+        float fade=std::clamp((z-.25f)/.49f,0.f,1.f)*std::clamp((10.f-z)/2.f,0.f,1.f);
         float t=tilt*.01745329252f*fade;
         if(t<0 && z>0){
             float radius=hypotf(z,y);
@@ -182,6 +231,7 @@ struct Observation {
         }
         Vec3 up=u*cosf(t)-b*sinf(t),back=b*cosf(t)+u*sinf(t);
         Vec3 shift=(up-u)*y+(back-b)*z;
+        if(z>=.7499f)shift=shift+b*std::max(0.f,.75f-z-Dot(shift,b));
         SetCol(base,3,p+shift,1.f);
         SetCol(base,1,up,0.f);SetCol(base,2,back,0.f);
     }
@@ -219,10 +269,13 @@ struct Observation {
         }
         // Actor facing is sampled with the root. Rotate both the arm and the
         // camera on a reset; don't chase changes to facing between cuts.
+        Vec3 beforeHop=rigBack;
         if((refresh || recallCut || stepCut || releaseCut) && std::isfinite(actorYaw)){
             rigBack={-sinf(actorYaw),0,-cosf(actorYaw)};
             behindActor=true;
         }
+        offset=travel.sample(InterlockedCompareExchange(&walkview::stick,0,0),stepCut,
+            !held || turnCut || refresh || recallCut || zoomCut || releaseCut,beforeHop,rigBack);
         if((turnCut || stepCut || releaseCut || zoomCut) && !guarded)rigRoot=root;
         if(refresh || turnCut || recallCut || stepCut || releaseCut || zoomCut){
             refresh=false;

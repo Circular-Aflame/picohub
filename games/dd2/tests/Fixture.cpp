@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include "scan.h"
+#include "UiTick48.h"
 extern "C" void draw(float*);
 void MenuTarget(unsigned,unsigned,bool);
 void InstallMenuHighlight();
@@ -35,5 +36,23 @@ int main(){
     MenuTarget(3440,1440,true); check(3440,1440,false);
     MenuTarget(2592,2592,false); check(2592,2592,false);
     MenuTarget(0,0,true); check(2592,2592,false);
+    // Dialogue lists and the separate cursor draw in either order.
+    // Their X scaling is the same, but an answer row is already in native Y.
+    for(auto w : {2592,3044,3264}){
+        MenuTarget(w,2592,true);
+        const float scale=9.f*w/(16.f*2592.f);
+        for(bool talk:{true,false,true,false}) {
+            ui48::publish(!talk,talk,false);
+            for(float y : {565.f,645.f,725.f,805.f}){
+                float a[]={float(w),2592.f,1275.f,talk?y:y*scale,0,0};
+                draw(a);
+                if(std::abs(a[4]-1275.f)>.001f || std::abs(a[5]-y)>.001f){
+                    std::printf("FAIL %d dialogue=%d expected %.1f got %.2f %.2f\n",w,int(talk),y,a[4],a[5]);
+                    return 2;
+                }
+                ++tests;
+            }
+        }
+    }
     std::printf("PASS %d offline selections\n",tests);
 }

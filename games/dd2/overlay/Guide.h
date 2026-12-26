@@ -10,14 +10,14 @@ void LoadGuide(ImGuiIO& io,const std::string& path){
         b.AddText(
 #include "Glyphs.h"
         );
-        b.AddText("握把连续抓帧采集按杆组合按住短按试拍画质同帧双眼深度重建切换扳机");
+        b.AddText("锁定圈目标微调跟随左右上下握把连续抓帧采集按杆组合按住短按试拍画质同帧双眼深度重建切换扳机回到操作角色后退出");
         b.BuildRanges(&ranges);
     }
     ImFontConfig config;config.OversampleH=2;config.OversampleV=1;
     helpFace=io.Fonts->AddFontFromFileTTF(path.c_str(),42.f,&config,ranges.Data);
 }
 const char* titleOf(int i){
-    static const char* zh[]={"镜头","小地图","技能","指令","血条","随从名牌","敌人血条","对白","交互"};
+    static const char* zh[]={"镜头","小地图","技能","指令","血条","随从名牌","敌人血条","对白","交互","锁定圈"};
     return helpFace?zh[i]:layout::label(i);
 }
 void DrawGuide(const layout::GuideFrame& f){
@@ -25,10 +25,10 @@ void DrawGuide(const layout::GuideFrame& f){
     const auto& e=f.state;
     int id=e.selected;
     bool zh=helpFace!=nullptr,cam=id==Camera,badge=plate(id);
-    bool rightPad=picopad::Available();
+    bool rightPad=InterlockedCompareExchange(&rightHandGuide,0,0)!=0 && picopad::Available();
+    bool canExit=InterlockedCompareExchange(&ready,0,0)!=0;
     const auto& profile=e.values;
-    auto a=profile.row[id<0?0:id];
-    if(id==Dialogue)a.z=std::min(a.z,hudDepth::DialogueLimit);
+    auto a=presented(id,profile.row[id<0?0:id]);
     auto d=ImGui::GetBackgroundDrawList();
     ImFont* font=zh?helpFace:g_fontTitle;
     const ImU32 white=IM_COL32(252,248,235,255),gold=IM_COL32(255,211,124,255);
@@ -68,7 +68,7 @@ void DrawGuide(const layout::GuideFrame& f){
         case Hint::PadSeen:msg=zh?"已识别手柄，轻推摇杆确认输入":"Controller detected   Move a stick to verify";break;
         case Hint::PadInput:msg=zh?"游戏已收到手柄输入":"Controller input received";break;
         case Hint::Picture:msg=zh?"已切换画面，按 A 保存":"Changed   A to save";break;
-        case Hint::ExitFailed:msg=zh?"未能发送退出请求":"Close unavailable";break;
+        case Hint::ExitFailed:msg=!canExit?(zh?"回到角色操作后再退出":"Return to gameplay before exiting"):(zh?"未能发送退出请求":"Close unavailable");break;
         case Hint::Closing:msg=zh?"已请求退出游戏，等待游戏关闭":"Exit requested   Waiting for DD2";break;
         default:break;
     }
@@ -103,9 +103,9 @@ void DrawGuide(const layout::GuideFrame& f){
     }
     d->AddRect({7,6},{1273,374},IM_COL32(182,150,94,225),20,0,2);
     for(int i=0;i<Count;i++){
-        float x=19+i*138.f;
-        if(i==id)d->AddRectFilled({x,14},{x+138,68},gold,10);
-        text(x+4,41,130,38,i==id?IM_COL32(25,24,21,255):pale,titleOf(i));
+        float x=19+i*124.f;
+        if(i==id)d->AddRectFilled({x,14},{x+124,68},gold,10);
+        text(x+4,41,116,36,i==id?IM_COL32(25,24,21,255):pale,titleOf(i));
     }
     if(cam)
         snprintf(row,sizeof row,zh?"%s   横移 %+.2f   高度 %+.2f   前后 %+.2f 米   倾角 %+.0f°   跟随 %.1f 米":"%s   X %+.2f   Y %+.2f   Z %+.2f m   Tilt %+.0f deg   Step %.1f m",
@@ -129,7 +129,8 @@ void DrawGuide(const layout::GuideFrame& f){
         key(420,221,394,rightPad?175:147,rightPad?(zh?"按杆 + 上下":"Click + U/D"):"LB / RB",zh?"仰视 / 俯视":"Tilt - / +",mint);
     }else if(!badge){
         key(30,221,784,rightPad?220:130,rightPad?(zh?"按杆 + 下":"Click + Down"):"RB",zh?"看向目标位置，按一下移到视线中央":"Center here at current gaze",mint);
-    }else text(30,221,784,36,pale,zh?"名牌和血条自动跟随，右杆上下无操作":"Labels follow actors   Vertical zoom disabled");
+    }else if(id==TargetRing)text(30,221,784,36,pale,zh?"锁定圈跟随目标，摇杆微调":"Tracks target   Stick to trim");
+    else text(30,221,784,36,pale,zh?"名牌和血条自动跟随，右杆上下无操作":"Labels follow actors   Vertical zoom disabled");
     if(!badge)key(830,221,420,rightPad?220:164,rightPad?(zh?"握把 + 上下":"Grip + U/D"):(zh?"右杆上下":"R U/D"),zh?"上拉近  下推远":"Near / far",pale);
     key(30,282,292,62,"A",zh?"保存调整":"Save edits",mint);
     key(330,282,292,62,"B",zh?"取消调整":"Cancel",red);
@@ -137,15 +138,18 @@ void DrawGuide(const layout::GuideFrame& f){
     key(934,282,316,rightPad?145:62,rightPad?(zh?"握把 + B":"Grip + B"):"Y",zh?"双眼截图":"Stereo PNG",gold);
     key(30,340,335,rightPad?145:111,rightPad?(zh?"按杆 + A":"Click + A"):"View",profile.clear==2?(zh?"画面  舒适":"Comfort"):
         profile.clear==1?(zh?"画面  清晰":"Clear"):(zh?"画面  原版":"Original"),pale);
-    char cinemaHint[110]{};
+    char cinemaHint[160]{};
     if(!msg && !rightPad && !cam)msg=zh?"同帧双眼    View + Y 连拍":"Stereo    View + Y burst";
-    if(!msg && rightPad)msg=zh?"按杆+B 连拍":"Click+B burst";
+    if(!msg && rightPad && !cam)msg=zh?"按杆+B 连拍":"Click+B burst";
     if(cam && !msg){
-        snprintf(cinemaHint,sizeof cinemaHint,zh?"平面 %.1f 米  LT 拉近  RT 推远":"Screen %.1f m  LT near  RT far",profile.distance(screenDefault()));
+        const char* hintText=rightPad?
+            (zh?"平面 %.1f 米  握把+扳机近  扳机远  按杆+B 连拍":"Screen %.1f m   Grip+trigger near   Trigger far   Click+B burst"):
+            (zh?"平面 %.1f 米  LT 近  RT 远  View+Y 连拍":"Screen %.1f m   LT near   RT far   View+Y burst");
+        snprintf(cinemaHint,sizeof cinemaHint,hintText,profile.distance(screenDefault()));
         msg=cinemaHint;
     }
     if(!msg)msg=cam?(zh?"按 View 对比画面，A 保存":"View compares   A saves"):
         (zh?"金框为当前项，游戏仍在运行":"Gold marks selection   Game is live");
     text(377,340,526,36,bad?red:hint==Hint::None?pale:mint,msg);
-    key(930,340,320,133,rightPad?(zh?"短按杆":"Tap stick"):"Menu",zh?"退出游戏":"Exit game",red);
+    key(930,340,320,133,rightPad?(zh?"短按杆":"Tap stick"):"Menu",canExit?(zh?"退出游戏":"Exit game"):(zh?"暂不能退出":"Exit unavailable"),canExit?red:pale);
 }

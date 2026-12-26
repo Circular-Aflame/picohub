@@ -1,8 +1,9 @@
-param([ValidateSet('Play','Restore','Check','SelfTest','VerifyInstall')][string]$Mode='Check',
+param([ValidateSet('Play','Restore','Check','SelfTest','VerifyInstall','VerifyClient')][string]$Mode='Check',
     [switch]$VR,[switch]$Stereo,[switch]$Eye4K,[switch]$Flat,[switch]$Background,
     [ValidateSet('stereo')][string]$RenderMode='stereo')
+if($Flat -and ($Stereo -or $Eye4K -or $VR)){throw '平面入口和 VR 参数冲突。'}
 $VR=!$Flat
-if($Stereo -or $Eye4K){$RenderMode='stereo'}
+$Eye4K=[bool]$VR
 $env:PSModulePath="$PSHOME\Modules;"+$env:PSModulePath
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -90,8 +91,9 @@ function Test-CoopFiles([string]$at) {
         if((Get-ProfileHash $file) -ne $e.sha256){throw "联机文件有变动。 $($e.path)"}
     }
     if($parked -eq 1){throw '联机脚本状态不一致，已停止。'}
-    if($parked -eq 2){Write-Host '检测到建角模式，两个联机脚本已校验。进入战役时由 DD2gether 切换，请勿手动复制脚本。'}
-    if((Get-ProfileHash "$at\dinput8.dll") -ne '14F4D6FD65218F850F39781FB53FB07BA28DA6601C1954529098B91608E6AE88'){throw '联机版 REFramework 校验失败。'}
+    if($parked -eq 2){Write-Host '检测到建角模式，两个联机脚本已校验。进入战役时由中文启动器切换，请勿手动复制脚本。'}
+    $loaderHash=if($VR){'02FBD5FD044106E3BD95449D753F59682976C5173EE257F5A96314A9F9BF865B'}else{'14F4D6FD65218F850F39781FB53FB07BA28DA6601C1954529098B91608E6AE88'}
+    if((Get-ProfileHash "$at\dinput8.dll") -ne $loaderHash){throw '联机版 REFramework 校验失败。'}
 }
 function Test-DD2VR([string]$at){
     $list=@{
@@ -104,17 +106,45 @@ function Test-DD2VR([string]$at){
         if((Get-ProfileHash (Join-Path $at $file.Key)) -ne $file.Value){throw "联机 VR 文件版本有变动。 $($file.Key)"}
     }
     $c=Get-Content -LiteralPath "$at\DD2VR\dd2vr_config.txt" -Raw
-    foreach($item in @{'xr_output'='true';'block_reframework_vr'='true';'require_reframework'='true'}.GetEnumerator()){
-        if($c -notmatch ('(?m)^'+$item.Key+'\s*=\s*'+$item.Value+'\s*$')){throw "VR 入口冲突。 $($item.Key)"}
+    foreach($item in @{'xr_output'='true';'block_reframework_vr'='true';'require_reframework'='true';'shared_eye_view'='true';'no_motion_blur'='true';'frame_gen_off'='true'}.GetEnumerator()){
+        $rows=[regex]::Matches($c,('(?im)^[ \t]*'+$item.Key+'[ \t]*=[ \t]*([^\r\n]*)'))
+        if($rows.Count -ne 1 -or $rows[0].Groups[1].Value.Trim() -ne $item.Value){throw "VR 入口冲突或重复配置。 $($item.Key)"}
+    }
+    foreach($field in 'vr_mode','vr_resolution','render_scale','foveated'){
+        $rows=[regex]::Matches($c,('(?im)^[ \t]*'+$field+'[ \t]*=[ \t]*([^\r\n]*)'))
+        if($rows.Count -ne 1){throw "配置缺失或重复。 $field"}
     }
     foreach($name in 'openvr_api.dll','openxr_loader.dll'){
        if(Test-Path -LiteralPath "$at\$name"){throw "检测到另一套 VR 运行库。 $name"}
     }
 }
+function Select-VRRenderMode([string]$at) {
+    $path=Join-Path $at 'DD2VR\dd2vr_config.txt'
+    $encoding=[Text.UTF8Encoding]::new($false,$true)
+    $text=$encoding.GetString([IO.File]::ReadAllBytes($path))
+    $updated=$text
+    foreach($field in @{vr_mode=$RenderMode;vr_resolution='0.6328125';render_scale='0.6328125';foveated='low'}.GetEnumerator()){
+        $pattern='(?im)^[ \t]*'+$field.Key+'[ \t]*=[ \t]*[^\r\n]*'
+        if([regex]::Matches($text,$pattern).Count -ne 1){throw "配置缺失或重复。 $($field.Key)"}
+        $updated=[regex]::Replace($updated,$pattern,"$($field.Key) = $($field.Value)")
+    }
+    if($updated -cne $text){
+        $temp="$path.$([guid]::NewGuid().ToString('N')).tmp"
+        try{[IO.File]::WriteAllBytes($temp,$encoding.GetBytes($updated));[IO.File]::Replace($temp,$path,[NullString]::Value)}
+        finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp}}
+    }
+    Write-Output "VR rendering: $RenderMode"
+}
 function Assert-Launcher {
+    foreach($name in 'PicoTogether.exe','PicoTogether.dll','PicoTogether.deps.json','PicoTogether.runtimeconfig.json'){
+        if((Get-ProfileHash (Join-Path $root $name)) -ne $install.$name){throw "中文入口校验失败。$name"}
+    }
     foreach($file in @{
-        'DD2gether.exe'='CD430E6B8F2114C1A7444F5FD0ED9BE7940D3C78F7629180802FFCBE03235707'
-        'DD2gether.dll'='029D2B39224D6554E07E208322036A8FDD5DD6432C89491FE2D14A3F5B0D56AD'
+        'Riftkeeper.Core.dll'='E53A327A3797F5D17135C8CEE7D197367771708F292B5D4BB81D8DA467D353DD'
+        'Steamworks.NET.dll'='32806BCB74749881A1D08192224DBBA8522954D45A4C960D32BAB1551FB22EC2'
+        'PicoTogether.deps.json'=$install.'PicoTogether.deps.json'
+        'PicoTogether.dll'=$install.'PicoTogether.dll'
+        'PicoTogether.runtimeconfig.json'=$install.'PicoTogether.runtimeconfig.json'
         'DD2CoopLauncher.Core.dll'='BB2D35457B82BEE9524ED9BA2B8962B6B6E62C74C094189698B0B39579025AD7'
         'steam_api64.dll'='1ADD7F151FA644870A735AE86E68D1F019F296130D8E7C0A7ED3ECC7482DCCBC'
     }.GetEnumerator()){
@@ -125,11 +155,14 @@ function Assert-Launcher {
 }
 function Backup-Characters {
     Assert-PlainTree $saveDir
-    if(!(Get-ChildItem -LiteralPath $saveDir -File -Filter "data*.bin")){throw '找不到有效的本地角色存档。'}
+    $before=@(Get-ChildItem -LiteralPath $saveDir -File -Recurse -Force)
+    if(!($before|Where-Object {$_.DirectoryName -eq $saveDir -and $_.Name -like 'data*.bin' -and $_.Length -gt 0})){throw '没有可备份的有效本地存档，未切换游戏目录。'}
     $target=Join-Path "$homeDir\Backup" (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
     New-Item -ItemType Directory -Path $target|Out-Null
-    Copy-Item -LiteralPath $saveDir -Destination $target -Recurse
-    foreach($item in Get-ChildItem -LiteralPath $saveDir -File -Recurse -Force){
+    Copy-Item -LiteralPath $saveDir -Destination $target -Recurse -Force
+    $after=@(Get-ChildItem -LiteralPath $saveDir -File -Recurse -Force)
+    if($before.Count -ne $after.Count -or @(Get-ChildItem -LiteralPath "$target\win64_save" -File -Recurse -Force).Count -ne $after.Count){throw '备份时文件列表有变化。已停止切换，请等待同步完成。'}
+    foreach($item in $after){
         $rel=$item.FullName.Substring($saveDir.Length+1)
         if((Get-ProfileHash "$target\win64_save\$rel") -ne (Get-ProfileHash $item.FullName)){throw '存档备份验证失败，已停止。'}
     }
@@ -140,7 +173,18 @@ function Restore-Original {
     if(!(Test-Path -LiteralPath $hold)){Write-Output '当前没有待还原的联机环境。';return}
     Assert-PlainPath $hold
     $state=Get-Content -LiteralPath "$hold\state.json" -Raw | ConvertFrom-Json
-    if($state.dd2 -ne $game){throw 'Invalid source directory.'}
+    if(!$state.PSObject.Properties['profileKey'] -or $state.profileKey -cne $key -or !$state.PSObject.Properties['owner'] -or $state.owner -cne 'PicoHubQuickVR'){
+        throw '这份备份不属于当前正式入口。请从原入口还原，保留 Hold 目录。'
+    }
+    if($Mode -eq 'Restore' -and (Get-Process -Id $state.guardProcess -EA 0)){throw '请先关闭中文联机窗口，等待还原。'}
+    if($state.schema -ne 2 -or $state.gameRoot -ne $game){throw '还原清单的版本或游戏目录不匹配。'}
+    # Check the entire restore plan before moving even the first file.
+    foreach($n in $names){
+        $hasPrior=Test-Path -LiteralPath "$hold\$n"
+        if(!$hasPrior -and $n -in $state.present){continue}
+        if($hasPrior -and $n -notin $state.present){throw "备份清单异常。 $n"}
+        if((Test-Path -LiteralPath "$game\$n") -and (Test-Path -LiteralPath "$profile\$n")){throw "文件冲突，已保留现状。 $n"}
+    }
     foreach($n in $names){
         $hasPrior=Test-Path -LiteralPath "$hold\$n"
         $wasPresent=$n -in $state.present
@@ -159,29 +203,6 @@ function Restore-Original {
     Move-Item -LiteralPath $hold -Destination $history
     Write-Output '已还原原来的单机和 VR 文件，哈希核验通过。'
 }
-function Set-VRLaunchOptions([string]$at) {
-    $dir=Join-Path $at 'DD2VR'
-    $request=Join-Path $dir 'eye-4k.txt'
-    $qualityFile=Join-Path $at 'reframework\data\PicoHub_Stereo41.json'
-    [IO.File]::WriteAllText($qualityFile,(@{keepGamePreset=[bool]$Eye4K}|ConvertTo-Json -Compress))
-    if($Eye4K){
-        [IO.File]::WriteAllText($request,'4096')
-    }elseif(Test-Path -LiteralPath $request){
-        if(([IO.File]::ReadAllText($request)).Trim() -ne '4096'){throw '无法识别现有 4K 配置文件。'}
-        Remove-Item -LiteralPath $request
-    }
-    $path=Join-Path $dir 'dd2vr_config.txt'
-    $pattern='(?m)^vr_mode[ \t]*=[ \t]*[^\r\n]+'
-    $text=[IO.File]::ReadAllText($path)
-    if([regex]::Matches($text,$pattern).Count -ne 1){throw 'VR 渲染模式配置缺失或重复。'}
-    $updated=[regex]::Replace($text,$pattern,"vr_mode = $RenderMode")
-    if($updated -cne $text){
-        $temp="$path.$([guid]::NewGuid().ToString('N')).tmp"
-        try{[IO.File]::WriteAllText($temp,$updated);[IO.File]::Replace($temp,$path,[NullString]::Value)}
-        finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp}}
-    }
-}
-
 function Start-Profile {
     Assert-NoSession
     if(Test-Path -LiteralPath $hold){throw '有上次尚未还原的单机文件。请先使用还原入口。'}
@@ -194,8 +215,8 @@ function Start-Profile {
     Test-CoopFiles $profile
     if($VR){
         Test-DD2VR $profile
-        if((Test-Path "$game\openvr_api.dll") -or (Test-Path "$game\openxr_loader.dll")){throw '发现另一套 VR 运行库，未修改文件。'}
-        if($Mode -eq 'Play'){
+        foreach($name in 'openvr_api.dll','openxr_loader.dll'){if(Test-Path -LiteralPath "$game\$name"){throw "游戏目录存在另一套 VR 运行库。 $name"}}
+        if($Mode -in 'Play','VerifyClient'){
             if(!(Test-Path -LiteralPath $pico)){throw '未找到 PICO OpenXR。'}
             $manifest=Get-Content -LiteralPath $pico -Raw | ConvertFrom-Json
             $dll=[IO.Path]::Combine((Split-Path -Parent $pico),$manifest.runtime.library_path)
@@ -206,37 +227,52 @@ function Start-Profile {
         }
     }
     $present=@($reset|Where-Object {Test-Path -LiteralPath "$game\$_"})
-    $state=[ordered]@{inVR=[bool]$VR;eye4K=[bool]$Eye4K;renderMode=$RenderMode;dd2=$game;present=$present;files=@(Get-ProfileFiles $game)}
+    # Record the owner and profile so older trial launchers will reject this transaction.
+    $state=[ordered]@{schema=2;owner='PicoHubQuickVR';profileKey=$key;guardProcess=$PID;inVR=[bool]$VR;eye4K=[bool]$Eye4K;renderMode=$RenderMode;dd2=$null;gameRoot=$game;present=$present;files=@(Get-ProfileFiles $game)}
     if(!$test -and (Get-ProfileHash "$game\DD2.exe") -ne '60666C7FAB078B3BB3F83C1D5784E599E0B2088A23D0199A7BB9A428C4BFF84A'){throw '游戏已更新，请重新核对版本。'}
+    if($VR -and $Mode -ne 'Check'){
+        Select-VRRenderMode $profile
+        if(!$test){& "$root\QuickGraphics.ps1" -Profile $profile}
+        $eyeRequest=Join-Path $profile 'DD2VR\eye-4k.txt'
+        $qualityFile=Join-Path $profile 'reframework\data\PicoHub_Stereo41.json'
+        [IO.File]::WriteAllText($qualityFile,(@{keepGamePreset=$false}|ConvertTo-Json -Compress))
+        if($Eye4K){
+            [IO.File]::WriteAllText($eyeRequest,'4096')
+        }elseif(Test-Path -LiteralPath $eyeRequest){
+            if(([IO.File]::ReadAllText($eyeRequest)).Trim() -ne '4096'){throw '未知的 4K 配置文件'}
+            Remove-Item -LiteralPath $eyeRequest
+        }
+    }
     if($Mode -eq 'Check'){Write-Output '296 份联机文件、独立 REFramework 和启动器核验通过。';return}
-    if($Mode -eq 'VerifyInstall'){
+    if($Mode -in 'VerifyInstall','VerifyClient'){
         $safety=Join-Path "$homeDir\Backup" ("single-files-"+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         New-Item -ItemType Directory -Path $safety|Out-Null
         foreach($name in $present){Copy-Item -LiteralPath "$game\$name" -Destination $safety -Recurse -Force}
         if(Compare-Object @($state.files) @(Get-ProfileFiles $safety)){throw 'Single player snapshot validation failed'}
         Write-Output "Single-player backup verified. $($state.files.Count) files, $safety"
     }
-    if($VR){Set-VRLaunchOptions $profile}
     Backup-Characters
     Assert-NoSession
     New-Item -ItemType Directory -Path $hold|Out-Null
-    $state|ConvertTo-Json -Depth 5|Set-Content "$hold\state.json" -Encoding UTF8
+    $state|ConvertTo-Json -Depth 5|Set-Content "$hold\state.new" -Encoding UTF8
+    [IO.File]::Move("$hold\state.new","$hold\state.json")
     try{
         foreach($n in $present){Move-ProfilePart $game $hold $n}
         foreach($n in $names){if(Test-Path -LiteralPath "$profile\$n"){Move-ProfilePart $profile $game $n}}
         Test-CoopFiles $game
-        if($VR){Test-DD2VR $game}
+        if($VR){
+            Test-DD2VR $game
+            $cfg=Get-Content -LiteralPath "$game\DD2VR\dd2vr_config.txt" -Raw
+            foreach($row in 'vr_mode = stereo','vr_resolution = 0.6328125','render_scale = 0.6328125','foveated = low'){
+                if($cfg -cnotmatch ('(?m)^'+[regex]::Escape($row)+'\r?$')){throw "同帧双眼配置回读失败。 $row"}
+            }
+            if([IO.File]::ReadAllText("$game\DD2VR\eye-4k.txt").Trim() -ne '4096' -or (Get-Content "$game\reframework\data\PicoHub_Stereo41.json" -Raw|ConvertFrom-Json).keepGamePreset -ne $false){throw '每眼输出与 DLSS 配置回读失败。'}
+        }
         elseif(Test-Path "$game\dxgi.dll"){throw 'VR loader in co-op game path.'}
         if($Mode -eq 'VerifyInstall'){
             if($VR){Write-Output 'PASS DD2VR, OpenXR loader, REFramework ready plugin and DD2gether files all in position.'}
             Write-Output 'PASS verified installation in actual idle DD2 directory, 296 files and dedicated REFramework. No executable started.'
         }elseif($test){
-            if($VR){
-                $request=Join-Path $game 'DD2VR\eye-4k.txt'
-                if((Test-Path -LiteralPath $request) -ne [bool]$Eye4K){throw '联机分辨率档位测试失败。'}
-                if(!(Select-String -LiteralPath "$game\DD2VR\dd2vr_config.txt" -Pattern "^vr_mode = $RenderMode$" -Quiet)){throw '联机渲染模式测试失败。'}
-                Write-Output $(if($Eye4K){'PASS 4K request and true stereo.'}else{'PASS standard resolution, 4K request absent.'})
-            }
             if($VR){Write-Output 'PASS 296 co-op files, one framework, DD2VR and its ready plugin active together.'}
             else{Write-Output 'PASS 296 active paths, bundled loader only, VR dll absent'}
             New-Item -ItemType Directory -Path "$game\dd2gether" -Force|Out-Null
@@ -245,20 +281,56 @@ function Start-Profile {
         }else{
             if($VR){
                 Write-Output '已选择同帧双眼。请用 PICO 互联连接电脑，在中文启动器中继续。'
-                Write-Output '保留本窗口到游戏和启动器都退出。不要使用启动器内的批量修复或禁用其他模组。'
-            }else{Write-Output '当前为独立平面联机版。请通过联机启动器打开游戏，将此窗口保留至结束。'}
+                Write-Output '关闭中文窗口后会恢复原文件。'
+            }else{Write-Output '使用中文界面选择联机角色。'}
+            if($VR){
             Write-Output '请在中文窗口选择角色。完成主随从后选择我来开房或加入好友。'
             Write-Output '续玩  沿用原房主、原战役和各自的角色。不要重新导入。'
+            }
             $startUTC=[DateTime]::UtcNow
             if($VR){. "$root\SessionReport.ps1"}
-            $style=if($Background){'Minimized'}else{'Normal'}
-            $app=Start-Process -FilePath "$launcher\DD2gether.exe" -WorkingDirectory $launcher -WindowStyle $style -PassThru
+            $probe=$Mode -eq 'VerifyClient'
+            $arg=if($probe){'--probe'}else{'--session'}
+            $si=[Diagnostics.ProcessStartInfo]::new((Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source)
+            $si.UseShellExecute=$false
+            $si.CreateNoWindow=$true
+            $si.WorkingDirectory=$launcher
+            $si.ArgumentList.Add("$launcher\PicoTogether.dll")
+            $si.ArgumentList.Add($arg)
+            $si.ArgumentList.Add([string]$PID)
+            $app=[Diagnostics.Process]::Start($si)
             $app.WaitForExit()
-            Start-Sleep -Seconds 3
+            $result=$app.ExitCode
+            if(!$probe){Start-Sleep -Milliseconds 900}
             while(Get-Process DD2,DD2gether -ErrorAction SilentlyContinue){Start-Sleep -Seconds 2}
-            if($VR){Save-VREvidence $game $root $startUTC}
+            if($VR -and !$probe){Save-VREvidence $game $root $startUTC;Save-ProfileDetails $game $root $startUTC}
+            if($result -ne 0){throw "Quick client stopped ($result)"}
         }
     }finally{Restore-Original}
+}
+function Save-ProfileDetails([string]$at,[string]$output,[datetime]$since){
+    try{
+        $summary=Join-Path $output 'VR-Status.txt'
+        if(!(Test-Path -LiteralPath $summary) -or (Get-Item -LiteralPath $summary).LastWriteTimeUtc -lt $since){return}
+        $record=Join-Path $at 'DD2VR\dd2vr.log'
+        if(!(Test-Path -LiteralPath $record) -or (Get-Item -LiteralPath $record).LastWriteTimeUtc -lt $since){return}
+        $lastEye='未确认'
+        $changes=[Collections.Generic.List[string]]::new()
+        foreach($line in [IO.File]::ReadLines($record)){
+            if($line -match 'RESOLUTION CHECK: headset .*?eye images (\d+x\d+) \| game target (\d+x\d+)'){
+                $lastEye="$($Matches[2]) → $($Matches[1])"
+            }
+            if($line -match '^\[\s*(\d+\.\d+).*upscaler: the game draws the scene at (\d+ x \d+) and upscales to (\d+ x \d+)'){
+                $changes.Add("$($Matches[1]) 秒  $($Matches[2]) → $($Matches[3])")
+            }
+        }
+        $rows=@('Still49 · 同帧双眼 · 每眼请求 4096 × 4096',"最后游戏目标 → 每眼输出  $lastEye（不含头显串流编码）")
+        if($changes.Count){
+            $rows+="场景尺寸记录（含载入，最多显示最后 5 条）"
+            $rows+=@($changes|Select-Object -Last 5)
+        }
+        Add-Content -LiteralPath $summary -Value $rows -Encoding utf8
+    }catch{Write-Warning '场景尺寸记录不完整。'}
 }
 Assert-PlainPath $root
 if($test){
@@ -275,7 +347,8 @@ if($test){
 }
 $hold="$homeDir\Hold"
 $mutex=New-Object System.Threading.Mutex($false,'Local\DD2getherProfileGate')
-if(!$mutex.WaitOne(0)){throw '已有联机入口正在运行。'}
+try{$acquired=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$acquired=$true}
+if(!$acquired){$mutex.Dispose();throw '已有联机入口正在运行。'}
 try{
     if($Mode -eq 'Restore'){Restore-Original}
     elseif($Mode -eq 'Check'){

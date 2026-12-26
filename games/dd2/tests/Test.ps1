@@ -12,6 +12,10 @@ try{
     if($LASTEXITCODE){throw 'Compile failed'}
     & "$work\test.exe"
     if($LASTEXITCODE){throw 'Camera or layout tests failed'}
+    & "$Toolchain\bin\g++.exe" -std=c++17 -DNOMINMAX -O2 -static "-I$pkg\overlay" "-I$src" "$PSScriptRoot\Still49.cpp" -o "$work\dialogue.exe"
+    if($LASTEXITCODE){throw 'Dialogue tests did not compile'}
+    & "$work\dialogue.exe"
+    if($LASTEXITCODE){throw 'Dialogue, HUD or pair guard failure'}
     $objects=@('MenuHighlight','scan','safetyhook','Zydis'|ForEach-Object{Join-Path $Build "$_.o"})
     & "$Toolchain\bin\g++.exe" -std=c++23 -O2 -static "-I$src" "$PSScriptRoot\Fixture.cpp" "$PSScriptRoot\Fixture.S" @objects -o "$work\menu.exe"
     if($LASTEXITCODE){throw 'Menu test compile failed'}
@@ -32,6 +36,17 @@ try{
     $scene+='upscaler: the game draws the scene at 1728 x 1728 and upscales to 2592 x 2592'
     $report=Read-VREvidence $scene @()
     if($report.PairRate -notmatch '^45 ' -or $report.Scene -ne '1728 x 1728 → 2592 x 2592' -or $report.StereoFault){throw 'Stereo report mismatch'}
+    $talk=Read-VREvidence @('Still49: camera held on pass 15','Still49: camera resumed on pass 71','Still49: full pair recovered epoch 10 tick 2521 after 1 drops') @()
+    if($talk.DialogueHolds -ne 1 -or $talk.DialogueReturns -ne 1 -or $talk.StereoRecoveries -ne 1){throw 'Dialogue evidence mismatch'}
+    if(!(Read-VREvidence @() @('Exception occurred: c0000005','DD2.exe + 0x5253523')).MatchingCampCase){throw 'Crash code missing'}
+    if((Read-VREvidence @() @('Exception occurred: c0000005','app.decision.tcondition.CheckOrder.evaluateImpl')).MatchingCampCase){throw 'Do not infer the exception address from a method label'}
+    # Check cursor gate markers and the exact tools in the compiled package.
+    $dll=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Build\dxgi.dll"))
+    foreach($mark in 'Still49: dialogue rig enabled','Still49: full pair recovered','Still49: spatial element','Space46: PICO already tracked'){
+        if(!$dll.Contains($mark)){throw "Build missing $mark"}
+    }
+    if($dll -match 'PRIVATE BENCH|Anchor49 |Fade49 |Align49 |R49 %|U49 %'){throw 'Simulator instrumentation leaked'}
+    'PASS release markers and simulator exclusion'
     'PASS gameplay rates count new eye pairs only'
     'PASS synthetic quest logs distinguish host, guest and relay only'
 }finally{$env:LOCALAPPDATA=$old}

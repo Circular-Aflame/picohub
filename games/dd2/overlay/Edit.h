@@ -21,6 +21,9 @@ struct ZoomStick {
         return 0;
     }
     static bool mask(int x,int y){return abs(y)*2>abs(x)*3;}
+    // A diagonal sweep may cross the vertical sector without passing
+    // through neutral. Keep a single turn pending for that whole gesture.
+    bool ownsTurn() const{return gesture==2;}
 };
 inline volatile LONG zoomSlot=-1, zoomHeld=0;
 inline float axis(int value){
@@ -40,7 +43,7 @@ struct Editor {
     ULONGLONG confirmAt=0,heldAt=0,lastSample=0;
     bool exitArmed=false;
     bool (*requestExit)()=nullptr;
-    WORD prev=0;
+    WORD prev=0,pendingButton=0;
     Editor(){publish(s);}
     void stepZoom(int click){
         if(!click || s.selected>=0 || drain)return;
@@ -52,6 +55,7 @@ struct Editor {
     }
     void finish(){
         InterlockedExchange(&capture,0);
+        pendingButton=0;
         s={saved,-1,false};publish(s);drain=true;chord=false;
     }
     bool poll(bool eligible,bool connected,DWORD slot,const XINPUT_GAMEPAD& g,ULONGLONG now){
@@ -67,6 +71,7 @@ struct Editor {
                 introduced=true;tell(Hint::Welcome,5600);
             }
         }
+        if(requested && !InterlockedCompareExchange(&capture,0,0))requested=0;
         if(requested && now-requested>3500 && InterlockedExchange(&capture,0)){
             requested=0;tell(Hint::PhotoFailed,3000);
         }
@@ -131,15 +136,31 @@ struct Editor {
         if(w==XINPUT_GAMEPAD_RIGHT_THUMB && (pressed&w) && neutral){
             return true;
         }
+        // View and Y are also standalone commands. Commit those on release
+        // so a staggered two-button press can never change picture quality
+        // or steal the first exposure from a requested burst.
         const WORD sequenceKeys=XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_Y;
         if(w==sequenceKeys && (pressed&sequenceKeys) && neutral){
+            pendingButton=0;
             InterlockedExchange(&captureSequence::request,1);
             tell(Hint::Waiting,6500);
             center=false;
             return true;
         }
+        if(pendingButton){
+            if(w==pendingButton && neutral)return true;
+            if(!w && neutral)w=pressed=pendingButton;
+            pendingButton=0;
+        }else if(neutral && (w==XINPUT_GAMEPAD_BACK || w==XINPUT_GAMEPAD_Y) && (pressed&w)){
+            pendingButton=w;
+            return true;
+        }
         if(pressed&XINPUT_GAMEPAD_START){
             if(w==XINPUT_GAMEPAD_START && neutral){
+                if(!InterlockedCompareExchange(&ready,0,0)){
+                    tell(Hint::ExitFailed,3000);
+                    return true;
+                }
                 s.confirmExit=true;s.holdPct=0;exitArmed=false;heldAt=0;
                 confirmAt=lastSample=now;tell(Hint::None);publish(s);
             }
@@ -181,12 +202,14 @@ struct Editor {
         }
         else if((pressed&XINPUT_GAMEPAD_RIGHT_SHOULDER) && s.selected!=Camera && !plate(s.selected)){
             auto cur=getRoom();
+            auto displayed=presented(s.selected,r);
             bool ok=cur.valid && cur.generation==InterlockedCompareExchange(&serial,0,0) &&
-               GetTickCount64()-cur.time<300 && focus(r,cur);
+               GetTickCount64()-cur.time<300 && focus(displayed,cur);
+            if(ok){r.x=displayed.x;r.y=displayed.y;}
             tell(ok?Hint::Located:Hint::NoPose);
             center=false;
         }
-        else if(pressed&(XINPUT_GAMEPAD_Y|15)){center=false;}
+        else if(pressed&(XINPUT_GAMEPAD_Y|15)){center=!g.wButtons && neutral;}
         else{
             bool cam=s.selected==Camera;
             if(cam && !w && !lx && !ly && !rx && !ry){
@@ -195,9 +218,9 @@ struct Editor {
             }
             if(cam && lx!=0.f)s.values.centered=false;
             r.x+=lx*dt*(cam?.70f:plate(s.selected)?.5f:1.2f); r.y+=ly*dt*(cam?.70f:.65f);
-            if(s.selected==Dialogue && ry)r.z=std::min(r.z,hudDepth::DialogueLimit);
+            if(nearHud(s.selected) && ry)r=presented(s.selected,r);
             r.z-=ry*dt*1.2f; r.size+=rx*dt*(cam?4.f:.5f);
-            if(s.selected==Dialogue && ry)r.z=std::min(r.z,hudDepth::DialogueLimit);
+            if(nearHud(s.selected) && ry)r=presented(s.selected,r);
         }
         bound(r,s.selected);publish(s);return true;
     }
