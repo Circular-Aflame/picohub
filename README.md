@@ -10,6 +10,15 @@
 
 Stereo41 仅保留同帧双眼，常规档申请 DLSS 质量模式，另有 4K 测试入口。包含远景地形、光斑、清晰度和植被设置更新。准备好依赖后可用 games/dd2/Setup.cmd 安装，以后只开 QuickVR.cmd。双方各自创建角色，房主维护一份共享战役。任务已有同步机制，双人完整通关仍待验证。PICO Studio 控制台和头显副屏工具仍属于本机项目。
 
+## PICO Studio 独立工具
+
+| 想做什么 | 下载 | 使用说明 |
+| --- | --- | --- |
+| 等账号网络就绪后启动互联，检查重复登录 | [StudioConnect.zip](tools/studio-connect/StudioConnect.zip?raw=1) | [启动和还原](tools/studio-connect/README.md) |
+| 躺下时减少弱光下的定位重置 | [PicoRest.zip](tools/pico-rest/PicoRest.zip?raw=1) | [兼容固件与定位恢复](tools/pico-rest/README.md) |
+
+两项工具可分别使用，无需安装游戏或总控制台。
+
 ## 安装代理须知
 
 1. 先读游戏目录下的 README，按其中的已验证版本检查本机游戏、运行时和存档路径。不同 Steam 账户的角色不可混用。
