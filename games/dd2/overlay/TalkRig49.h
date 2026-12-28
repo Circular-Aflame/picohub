@@ -73,6 +73,7 @@ struct Rig {
         clean.active=clean.valid=clean.hasRoot=clean.rigValid=true;
         clean.root=current;clean.rigRoot=saved.rigRoot;clean.startRoot=current;
         clean.haveSample=true;clean.sampleRoot=current;
+        clean.roomAnchor=saved.roomAnchor;
         clean.rigArm=saved.rigArm;clean.rigBack=saved.rigBack;
         clean.behindActor=saved.behindActor;clean.displayed=saved.displayed;
         clean.camera=saved.camera;clean.tilt=saved.tilt;clean.centered=saved.centered;

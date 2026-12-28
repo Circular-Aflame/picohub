@@ -11,7 +11,7 @@
   const float startZ=read().values.row[Camera].z;
   e.stepZoom(1);assert(fabsf(read().values.row[Camera].z-std::min(startZ+.45f,1.6f))<.0001f);
   assert(fabsf(load().row[Camera].z-startZ)<.0001f);
-  toggle();tap(XINPUT_GAMEPAD_X);assert(read().values.row[Camera].size==15);
+  toggle();tap(XINPUT_GAMEPAD_X);assert(read().values.row[Camera].size==6);
   tap(XINPUT_GAMEPAD_LEFT_THUMB);assert(read().values.centered);
   for(int i=0;i<20;i++)tap(XINPUT_GAMEPAD_RIGHT_SHOULDER);
   assert(read().values.tilt==15);

@@ -1,5 +1,5 @@
 auto cfg=read();
- assert(cfg.values.row[Camera].size==15 && fabsf(cfg.values.row[Camera].x-.15f)<.0001f);
+ assert(cfg.values.row[Camera].size==6 && fabsf(cfg.values.row[Camera].x-.15f)<.0001f);
  assert(fabsf(load().row[Map].y-.49490f)<.0001f && load().row[Map].size>.91f);
  for(int angle=-180;angle<=180;angle+=5)for(int pitch=-70;pitch<=70;pitch+=5){
     float a=angle*.017453293f,p=pitch*.017453293f;

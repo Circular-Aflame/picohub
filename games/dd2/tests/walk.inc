@@ -3,7 +3,28 @@ auto one=[](Observation& o,int i,int sticks,Vec3 p,int grounded){
    bool cut=o.begin(true,sticks,1.+i/90.,true,p,grounded);o.apply(m);return cut;
  };
 #include "rig.inc"
- for(int step:{15,18,20,30}){
+ {
+   cfg.values.row[Camera]={.9f,-.35f,-3.6f,6.f};cfg.values.tilt=0;publish(cfg);
+   Observation o;
+   const Vec3 up{0,1,0};
+   for(int i=0;i<=3;++i){
+     const float a=.35f;const Vec3 b{sinf(a),0,cosf(a)};
+     Mat4 head=Identity();SetCol(head,2,b,0);SetCol(head,0,Cross(up,b),0);
+     SetCol(head,3,{.12f,0,-.2f},1);
+     Vec3 root{0,0,i==2?-6.f:i==3?-6.5f:0.f};
+     Mat4 m=Identity();SetCol(m,3,root+Vec3{.3f,2,5},1);
+     o.begin(true,i==0?0:i==3?9:1,1.+i/90.,true,root,1,3.14159265f);
+     o.apply(m,&head);
+     if(i==2)assert(o.stepCut);
+     if(i==3)assert(o.recallCut);
+     Mat4 world=Mul(m,head);
+     assert(Len(Col(world,2)-Vec3{0,0,1})<.0001f);
+     assert(fabsf(Col(world,3).x)<.0001f && Col(world,3).z>root.z);
+     assert(fabsf(Col(m,2).x)>.3f);
+   }
+   puts("PASS 6m auto and recall: tracked yaw and translation accounted once");
+ }
+ for(int step:{6,15,18,20,30}){
    cfg.values.row[Camera].size=step;publish(cfg);
    Observation o;int cuts=0;one(o,0,0,{},1);
    for(int i=0;i<=step*30;i++){
@@ -13,7 +34,7 @@ auto one=[](Observation& o,int i,int sticks,Vec3 p,int grounded){
    }
    assert(cuts==3);
  }
- puts("PASS 15,18,20,30 m intervals, walking toward camera and crossing +/-3 m elevation");
+ puts("PASS 6,15,18,20,30 m intervals, walking toward camera and crossing +/-3 m elevation");
  for(int walking=0;walking<2;walking++){
    Observation o;one(o,0,0,{},1);
    Vec3 mark=Col(o.displayed,3);

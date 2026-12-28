@@ -39,7 +39,8 @@ struct Observation {
     Mat4 stable{};
     double shoulderUntil=-1;
     double groundedAt=-1,offSince=-1;
-    bool sustained=false;
+    bool sustained=false, checkLanding=false;
+    Vec3 landed{};
     Vec3 startRoot{};
     double lastStep=0;
     layout::Item camera=layout::Profile{}.row[0];
@@ -58,7 +59,7 @@ struct Observation {
         auto cell=[](float x){return fabsf(fabsf(x)-128.f)<2.5f?copysignf(128.f,x):0.f;};
         Vec3 shift{cell(d.x),cell(d.y),cell(d.z)};
         if(Len(shift)==0 || Len(d-shift)>3.f)return false;
-        startRoot=startRoot+shift; rigRoot=rigRoot+shift;native=native+shift;
+        landed=landed+shift; startRoot=startRoot+shift; rigRoot=rigRoot+shift;native=native+shift;
         SetCol(displayed,3,Col(displayed,3)+shift,1);
         if(pinned)SetCol(stable,3,Col(stable,3)+shift,1);
         return true;
@@ -123,8 +124,9 @@ struct Observation {
             if(!wasGuarded){stable=displayed;pinned=true;}
             if(!down && (sustained || now<shoulderUntil || !found)){held=false;located=false;}
             if(!guarded && held && found){
-                Vec3 d=root-startRoot;
-                if(!located || d.x*d.x+d.z*d.z>=camera.size*camera.size)startRoot=root;
+                // Preserve the last landing point while the stick stays down on slopes.
+                if(!located)startRoot=root;
+                landed=root;checkLanding=true;
                 located=true;
             }
         }
@@ -134,6 +136,7 @@ struct Observation {
         if(down && armed){
             lastPush=now;
             if(!held && valid){
+                checkLanding=false;
                 held=true;
                 startRoot=root;located=found;lastStep=now;
             }
@@ -168,6 +171,11 @@ struct Observation {
         if(pinned && found && Len(root-Col(stable,3))>camera.size+12.f)pinned=false;
         if(held && down && found){
             if(!located){startRoot=root;located=true;lastStep=now;}
+            if(checkLanding){
+                Vec3 run=root-landed;
+                if(run.x*run.x+run.z*run.z<.0225f)return false;
+                checkLanding=false;
+            }
             Vec3 d=root-startRoot;
             float travel=d.x*d.x+d.z*d.z;
             if(travel>=camera.size*camera.size){
@@ -235,7 +243,21 @@ struct Observation {
         SetCol(base,3,p+shift,1.f);
         SetCol(base,1,up,0.f);SetCol(base,2,back,0.f);
     }
-    void apply(Mat4& base) {
+    // Capture the horizontal centre ONCE at the cut. Both eyes still use
+    // their own tracked pose, including height, tilt, roll and subsequent motion.
+    Mat4 roomAnchor=Identity();
+    void anchor(const Mat4& head) {
+        const Vec3 up{0,1,0};
+        Vec3 b=Col(head,2), p=Col(head,3);
+        b.y=p.y=0;
+        if(Len(b)<.12f) b=Cross(Col(head,0),up);
+        if(!(Len(b)>.01f && std::isfinite(Len(b)) && std::isfinite(Len(p))))return;
+        b=Norm(b);
+        Mat4 room=Identity();
+        SetCol(room,0,Cross(up,b),0);SetCol(room,2,b,0);SetCol(room,3,p,1);
+        roomAnchor=RigidInverse(room);
+    }
+    void apply(Mat4& base,const Mat4* head=nullptr) {
         if(!active) return;
 
         double dt=frameTime-previousTime;
@@ -265,13 +287,17 @@ struct Observation {
             float a=atan2f(lastBack.x,lastBack.z)-atan2f(turnFrom.x,turnFrom.z)
                     +atan2f(rigBack.x,rigBack.z);
             rigBack={sinf(a),0,cosf(a)};
-            behindActor=false;
         }
         // Actor facing is sampled with the root. Rotate both the arm and the
         // camera on a reset; don't chase changes to facing between cuts.
         Vec3 beforeHop=rigBack;
+        if(head && stepCut && valid){
+            Vec3 gaze=Col(Mul(displayed,*head),2);gaze.y=0;
+            if(Len(gaze)>.12f)beforeHop=Norm(gaze);
+        }
         if((refresh || recallCut || stepCut || releaseCut) && std::isfinite(actorYaw)){
             rigBack={-sinf(actorYaw),0,-cosf(actorYaw)};
+            if(head)anchor(*head);
             behindActor=true;
         }
         offset=travel.sample(InterlockedCompareExchange(&walkview::stick,0,0),stepCut,
@@ -287,6 +313,7 @@ struct Observation {
             root=rigRoot;
             limitPullback(base);
             orbit(base);
+            base=Mul(base,roomAnchor);
             root=current;
         }else base=displayed;
         if(repin){stable=base;pinned=true;repin=false;}

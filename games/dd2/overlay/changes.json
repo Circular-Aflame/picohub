@@ -17,6 +17,14 @@
       ]
     },
     {
+      "at": 11,
+      "remove": 1,
+      "insert": [
+        "ID3D12Resource* HudLayerTexture();   // d3d12hooks.cpp",
+        "ID3D12Resource* StereoHud52(uint64_t);"
+      ]
+    },
+    {
       "at": 12,
       "remove": 2,
       "insert": [
@@ -28,14 +36,19 @@
       "at": 18,
       "remove": 0,
       "insert": [
-        "Slot g_eyeDepth[2][4];"
+        "Slot g_eyeDepth[2][4];",
+        "Slot g_pairHud52[4];"
       ]
     },
     {
       "at": 87,
       "remove": 0,
       "insert": [
-        "            if(ch<2){Slot& depth=g_eyeDepth[ch][&sl-&g_slots[ch][0]];if(depth.tex){depth.tex->Release();depth={};}}"
+        "            if(ch<2){Slot& depth=g_eyeDepth[ch][&sl-&g_slots[ch][0]];if(depth.tex){depth.tex->Release();depth={};}}",
+        "            if(ch==0){",
+        "                Slot& hud=g_pairHud52[&sl-&g_slots[0][0]];",
+        "                if(hud.tex){hud.tex->Release();hud={};}",
+        "            }"
       ]
     },
     {
@@ -83,6 +96,30 @@
       "remove": 1,
       "insert": [
         "        int mid = rec.mode==MODE_STEREO ? g_back[0] : (int)(g_middle[0] & 3);"
+      ]
+    },
+    {
+      "at": 228,
+      "remove": 1,
+      "insert": [
+        "    Slot* hs = nullptr;",
+        "    const bool pairHud52=ch==0 && rec.mode==MODE_STEREO;",
+        "    if(pairHud52)g_pairHud52[g_back[0]].rec.seq=0;"
+      ]
+    },
+    {
+      "at": 230,
+      "remove": 1,
+      "insert": [
+        "        ID3D12Resource* hud = pairHud52?StereoHud52(rec.seq):HudLayerTexture();"
+      ]
+    },
+    {
+      "at": 232,
+      "remove": 1,
+      "insert": [
+        "            Slot& h = pairHud52?g_pairHud52[g_back[0]]:g_slots[3][g_back[3]];",
+        "            if(pairHud52)h.hostValue=s.hostValue;"
       ]
     },
     {
@@ -148,6 +185,22 @@
       ]
     },
     {
+      "at": 277,
+      "remove": 1,
+      "insert": [
+        "        if(!pairHud52){",
+        "            LONG oh = InterlockedExchange(&g_middle[3], g_back[3] | kNew);"
+      ]
+    },
+    {
+      "at": 278,
+      "remove": 1,
+      "insert": [
+        "            g_back[3] = (int)(oh & 3);",
+        "        }"
+      ]
+    },
+    {
       "at": 281,
       "remove": 2,
       "insert": [
@@ -205,7 +258,8 @@
       "at": 18,
       "remove": 0,
       "insert": [
-        "extern Slot g_eyeDepth[2][4]; // same slot and fence ownership as each stereo colour"
+        "extern Slot g_eyeDepth[2][4]; // same slot and fence ownership as each stereo colour",
+        "extern Slot g_pairHud52[4]; // lifetime and indices follow the left eye"
       ]
     },
     {
@@ -403,6 +457,17 @@
         "    bool resetHook=MH_CreateHook(lv[10],(void*)H_ListReset,(void**)&o_ListReset)==MH_OK && MH_EnableHook(lv[10])==MH_OK;",
         "    InterlockedExchange(&g_depthHookReady,queueHook && resetHook);",
         "    LOGI(\"Depth20: queue submission %s, list reset %s\",queueHook?\"installed\":\"FAILED\",resetHook?\"installed\":\"FAILED\");"
+      ]
+    },
+    {
+      "at": 911,
+      "remove": 1,
+      "insert": [
+        "ID3D12Resource* HudLayerTexture() { return (g_hudTex && GetTickCount64() - g_hudTime < 500) ? g_hudTex : nullptr; }",
+        "ID3D12Resource* StereoHud52(uint64_t seq){",
+        "    if(!seq || InterlockedCompareExchange64(&g_hudClearedPass,0,0)!=LONG64(seq))return nullptr;",
+        "    return HudLayerTexture();",
+        "}"
       ]
     },
     {
@@ -2224,6 +2289,14 @@
       ]
     },
     {
+      "at": 50,
+      "remove": 1,
+      "insert": [
+        "FrameRecord g_fifo[8]; int g_fifoHead = 0, g_fifoCount = 0; SRWLOCK g_fifoLock = SRWLOCK_INIT;",
+        "twin::DepthRows52 rows52; // protected by g_fifoLock"
+      ]
+    },
+    {
       "at": 75,
       "remove": 0,
       "insert": [
@@ -2294,7 +2367,7 @@
         "            const Mat4 nativeWorld=RigidInverse(V);",
         "            if(g_fs.talkHeld)g_fs.base=g_fs.talkPose;",
         "            else g_fs.base = g_fs.director ? nativeWorld : ComputeBase(nativeWorld);",
-        "            if (!g_fs.talkHeld && !g_fs.director && !g_fpActive && !g_set.firstPerson && !(g_activeMode==MODE_STEREO && g_fs.eye==1)) observer.apply(g_fs.base);",
+        "            if (!g_fs.talkHeld && !g_fs.director && !g_fpActive && !g_set.firstPerson && !(g_activeMode==MODE_STEREO && g_fs.eye==1)) { const auto head50=EyeInBase(2); observer.apply(g_fs.base,&head50); }",
         "            if(!(g_activeMode==MODE_STEREO && g_fs.eye==1) && !g_fs.talkHeld && observer.active && observer.rigValid && observer.hasRoot && !g_fpActive && !g_set.firstPerson){",
         "                const Mat4 center=Mul(g_fs.base,EyeInBase(2));",
         "                InterlockedExchange(&walkview::angle,walkview::delta(Col(nativeWorld,2),Col(center,2),observer.rigBack)+observer.offset);",
@@ -2321,6 +2394,11 @@
         "        AcquireSRWLockExclusive(&g_fsLock);",
         "        if(g_fs.vr && cam==g_fs.cam && g_gameProjSeq!=g_fs.seq){",
         "            memcpy(&g_gameProj,r,64);g_gameProjOk=true;g_gameProjSeq=g_fs.seq;",
+        "            if(g_activeMode==MODE_STEREO && g_fs.kind==FRAME_EYE){",
+        "                AcquireSRWLockExclusive(&g_fifoLock);",
+        "                rows52.capture({g_fs.seq,g_fs.viewEpoch,g_fs.eye},r);",
+        "                ReleaseSRWLockExclusive(&g_fifoLock);",
+        "            }",
         "        }",
         "        ReleaseSRWLockExclusive(&g_fsLock);",
         "    }",
@@ -2506,6 +2584,14 @@
       ]
     },
     {
+      "at": 748,
+      "remove": 1,
+      "insert": [
+        "            if (xr::PredictedPoses(p, fv, &t)) { memcpy(g_fs.pose, p, sizeof p); memcpy(g_fs.fov, fv, sizeof fv); g_fs.poseTime = t; }",
+        "            else if(mode==MODE_STEREO)g_fs.poseTime=0; // twin::matches rejects both eyes"
+      ]
+    },
+    {
       "at": 756,
       "remove": 0,
       "insert": [
@@ -2573,6 +2659,15 @@
       ]
     },
     {
+      "at": 783,
+      "remove": 1,
+      "insert": [
+        "    if(!(rec.kind==FRAME_EYE && g_activeMode==MODE_STEREO)){",
+        "        rec.depthRow[0] = g_gameProj.m[10]; rec.depthRow[1] = g_gameProj.m[14]; rec.depthRow[2] = g_gameProj.m[11];",
+        "    }"
+      ]
+    },
+    {
       "at": 786,
       "remove": 0,
       "insert": [
@@ -2636,9 +2731,35 @@
       ]
     },
     {
+      "at": 896,
+      "remove": 1,
+      "insert": [
+        "    if (have) { *r = g_fifo[g_fifoHead]; g_fifoHead = (g_fifoHead + 1) % 8; g_fifoCount--; }",
+        "    if(have && r->mode==MODE_STEREO && r->kind==FRAME_EYE &&",
+        "       !rows52.resolve({r->seq,r->epoch,r->eye},r->depthRow)){",
+        "        LOG_ONCE(\"Audit52: missing same-pass projection, disable depth fusion for this pair\");",
+        "    }"
+      ]
+    },
+    {
       "at": 901,
       "remove": 0,
       "insert": [
+        "bool Velocity51Geometry(twin::Pass p,float& baseline){",
+        "    if(!p.valid())return false;",
+        "    AcquireSRWLockShared(&g_fsLock);",
+        "    bool ok=g_fs.vr && g_fs.kind==FRAME_EYE && g_fs.seq==p.seq && g_fs.eye==p.eye &&",
+        "        g_fs.viewEpoch==p.epoch && g_activeMode==MODE_STEREO;",
+        "    if(ok){",
+        "        auto a=EyeInBase(0),b=EyeInBase(1);",
+        "        auto d=Col(b,3)-Col(a,3);",
+        "        baseline=Dot(d,Col(a,0));",
+        "        ok=baseline>.02f&&baseline<.12f&&fabsf(Dot(d,Col(a,1)))<.001f&&fabsf(Dot(d,Col(a,2)))<.001f;",
+        "        for(int i=0;i<4;++i)ok=ok&&fabsf(g_fs.tan[0][i]-g_fs.tan[1][i])<.0001f;",
+        "    }",
+        "    ReleaseSRWLockShared(&g_fsLock);",
+        "    return ok;",
+        "}",
         "bool Stereo26Tangents(twin::Pass p,float* t){",
         "    if(!p.valid())return false;",
         "    AcquireSRWLockShared(&g_fsLock);",
@@ -3554,7 +3675,16 @@
         "        const bool strictPair = g_set.vrMode==MODE_STEREO;",
         "        if(strictPair && comp::HostTakePair(idx))",
         "            for(int i=0;i<2;i++)s[i]=&comp::g_slots[i][idx[i]];",
-        "        for (int c = strictPair?2:0; c < 5; c++) { int i; if (comp::HostTake(c, &i, &gpuWait)) { idx[c] = i; s[c] = &comp::g_slots[c][i]; } }"
+        "        for (int c=strictPair?2:0;c<5;c++){",
+        "            if(strictPair && c==3){",
+        "                if(s[0]){",
+        "                    auto& h=comp::g_pairHud52[idx[0]];",
+        "                    if(twin::sameHud52(*s[0],h)){idx[3]=idx[0];s[3]=&h;}",
+        "                }",
+        "                continue;",
+        "            }",
+        "            int i;if(comp::HostTake(c,&i,&gpuWait)){idx[c]=i;s[c]=&comp::g_slots[c][i];}",
+        "        }"
       ]
     },
     {
@@ -3588,7 +3718,7 @@
         "            if(++stable42.hits%225==1)LOGI(\"Space42 unchanged projections reused %u\",stable42.hits);",
         "        }",
         "        if(waitingForHoloPair || repeat42) {",
-        "            for(int c=0;c<5;++c) if(s[c]) comp::HostRelease(c,idx[c],g_fenceVal);",
+        "            for(int c=0;c<5;++c) if(s[c] && (!strictPair || c!=3)) comp::HostRelease(c,idx[c],g_fenceVal);",
         "        } else {"
       ]
     },
@@ -3685,7 +3815,7 @@
         "                    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};",
         "                    p_xrReleaseSwapchainImage(g_eye[n].sc,&ri);",
         "                }",
-        "                for(int n=0;n<5;n++)if(s[n])comp::HostRelease(n,idx[n],g_fenceVal);",
+        "                for(int n=0;n<5;n++)if(s[n] && (!strictPair || n!=3))comp::HostRelease(n,idx[n],g_fenceVal);",
         "                lastPvOk=false;stable42.valid=false;",
         "                XrFrameEndInfo zero{XR_TYPE_FRAME_END_INFO};",
         "                zero.displayTime=fs.predictedDisplayTime;",
@@ -3940,6 +4070,13 @@
       "remove": 0,
       "insert": [
         "        if(grabbed)eyegrab::Submitted(g_fence,g_fenceVal);"
+      ]
+    },
+    {
+      "at": 1082,
+      "remove": 1,
+      "insert": [
+        "        for (int c = 0; c < 5; c++) if(s[c] && (!strictPair || c!=3)) comp::HostRelease(c, idx[c], g_fenceVal);"
       ]
     },
     {

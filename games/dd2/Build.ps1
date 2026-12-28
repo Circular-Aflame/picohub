@@ -39,7 +39,7 @@ foreach($file in $changes.Keys){
     }
     [IO.File]::WriteAllLines("$src\$file",$rows)
 }
-foreach($file in 'Cadence.h','Cinema.h','DepthIdentity.h','Edit.h','eyegrab.cpp','Glyphs.h','Guide.h','Hold.h','Layout.h','PicoStart.h','StereoStreamline.cpp','StereoStreamline.h','Twin.h','ViewPolicy.h','CaptureSequence.h','CutRetry.h','HudOcclusion.h','LightingScope.h','PicoRightPad.h','StableVP.h','Space42Mask.h','HudPolicy44.h','PadSlot44.h','Pairs44.h','Phase48.h','PicoRetry.h','Read47.h','UiTick48.h','PairGuard49.h','TalkRig49.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
+foreach($file in 'Cadence.h','Cinema.h','DepthIdentity.h','Edit.h','eyegrab.cpp','Glyphs.h','Guide.h','Hold.h','Layout.h','PicoStart.h','StereoStreamline.cpp','StereoStreamline.h','Twin.h','ViewPolicy.h','CaptureSequence.h','CutRetry.h','HudOcclusion.h','LightingScope.h','PicoRightPad.h','StableVP.h','Space42Mask.h','HudPolicy44.h','PadSlot44.h','Pairs44.h','Phase48.h','PicoRetry.h','Read47.h','UiTick48.h','PairGuard49.h','TalkRig49.h','Velocity51.h'){Copy-Item "$PSScriptRoot\overlay\$file" $src}
 Copy-Item "$PSScriptRoot\overlay\streamline" $src -Recurse
 $oldPath=$env:PATH;$env:PATH="$cc;$oldPath"
 Push-Location $Work
@@ -75,7 +75,7 @@ try{
     if($LASTEXITCODE){throw 'Strip failed'}
     $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$Work\dxgi.dll"))
     if(!$text.Contains('MenuAlign: installed')){throw 'Missing menu selection fix'}
-    foreach($marker in 'Still49: dialogue rig enabled','Still49: spatial element','Still49: full pair recovered','Stereo41: same-frame stereo only','Space46: PICO already tracked','Space46: late PICO lock verified','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Landscape38: paired late terrain preparation','Clarity39: VR lens flare','Sharp4K: 4096 x 4096','Combat40: lock ring on the world target','Combat40: subtitle glyph shadow enabled','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
+    foreach($marker in 'Audit52: missing same-pass projection','Velocity51: right DLSS local motion active','Still49: dialogue rig enabled','Still49: spatial element','Still49: full pair recovered','Stereo41: same-frame stereo only','Space46: PICO already tracked','Space46: late PICO lock verified','Fusion30: synchronized stereo depths','Lens37: RenderConfig','Landscape38: paired late terrain preparation','Clarity39: VR lens flare','Sharp4K: 4096 x 4096','Combat40: lock ring on the world target','Combat40: subtitle glyph shadow enabled','Cinema36:','HUD36:','Stereo26: unjittered eye history','XR eye capture: submitted'){
         if(!$text.Contains($marker)){throw "Missing patch: $marker"}
     }
     if($text.Contains('Fade49 ') -or $text.Contains('Anchor49 ') -or $text.Contains('Align49 ') -or $text.Contains('R49 %') -or $text.Contains('U49 %') -or $text.Contains('PRIVATE BENCH') -or $text.Contains('LabClone28') -or $text.Contains('Calm probe') -or $text.Contains('Private title test')){throw 'Diagnostics build rejected'}

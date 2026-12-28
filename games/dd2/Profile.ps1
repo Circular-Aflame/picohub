@@ -324,7 +324,7 @@ function Save-ProfileDetails([string]$at,[string]$output,[datetime]$since){
                 $changes.Add("$($Matches[1]) 秒  $($Matches[2]) → $($Matches[3])")
             }
         }
-        $rows=@('Still49 · 同帧双眼 · 每眼请求 4096 × 4096',"最后游戏目标 → 每眼输出  $lastEye（不含头显串流编码）")
+        $rows=@('Audit52 · 同帧双眼 · 每眼请求 4096 × 4096',"最后游戏目标 → 每眼输出  $lastEye（不含头显串流编码）")
         if($changes.Count){
             $rows+="场景尺寸记录（含载入，最多显示最后 5 条）"
             $rows+=@($changes|Select-Object -Last 5)

@@ -15,6 +15,8 @@
 #include "streamline/sl_dlss.h"
 #include "streamline/sl_matrix_helpers.h"
 
+#include "Velocity51.h"
+bool Velocity51Geometry(twin::Pass,float&);
 bool GameSwapchainSize(unsigned*,unsigned*);
 namespace stereo {
 namespace {
@@ -34,7 +36,10 @@ struct Guard {
     Guard(){AcquireSRWLockExclusive(&lock);}
     ~Guard(){ReleaseSRWLockExclusive(&lock);}
 };
+velocity51::Pool pool51;
 struct PassState {
+    velocity51::Input model{};
+    sl::Extent region{};
     twin::Pass pass{};
     unsigned tags=0;
     bool constants=false,options=false,evaluated=false,blocked=false;
@@ -122,7 +127,19 @@ sl::Result SetConstants(const sl::Constants& values,const sl::FrameToken& frame,
     if(!correct){Fault("nonfinite eye motion transforms");return constants(values,frame,viewport);}
     auto mapped=Mapped(viewport,pass);
     auto result=constants(copy,frame,mapped);
-    {Guard guard;Entry(pass).constants=result==sl::Result::eOk;}
+    float ipd=0;
+    bool can=copy.depthInverted==sl::Boolean::eTrue && copy.cameraMotionIncluded==sl::Boolean::eTrue &&
+        fabsf(copy.mvecScale.x-1)<.0001f && fabsf(copy.mvecScale.y-1)<.0001f &&
+        copy.cameraViewToClip[3].z>.001f && fabsf(copy.cameraViewToClip[2].w+1)<.001f &&
+        Velocity51Geometry(pass,ipd);
+    {Guard guard;auto& item=Entry(pass);item.constants=result==sl::Result::eOk;
+      item.model.p={};
+      if(can)item.model.p={ipd*.5f*velocity51::W*copy.cameraViewToClip[0].x/copy.cameraViewToClip[3].z,
+          -copy.cameraViewToClip[2].z,copy.jitterOffset.x,copy.jitterOffset.y,
+          copy.cameraPos.x,copy.cameraPos.y,copy.cameraPos.z,copy.cameraFwd.x,copy.cameraFwd.y,copy.cameraFwd.z,
+          copy.cameraRight.x,copy.cameraRight.y,copy.cameraRight.z,
+          copy.cameraViewToClip[2].x,copy.cameraViewToClip[2].y,copy.cameraViewToClip[1].y};
+    }
     if(result!=sl::Result::eOk)Fault("per-eye DLSS constants rejected");
     return result;
 }
@@ -144,6 +161,20 @@ void RecordTags(twin::Pass pass,const sl::ResourceTag* list,uint32_t count,sl::R
     Guard guard;
     auto& entry=Entry(pass);
     entry.tags|=TagMask(list,count,entry.exposure);
+    for(unsigned i=0;list && count<=128 && i<count;++i){
+       const auto& t=list[i];auto r=t.resource;
+       if(t.type!=sl::kBufferTypeMotionVectors && t.type!=sl::kBufferTypeDepth)continue;
+       const auto& x=t.extent;
+       const bool full=!x.left&&!x.top&&((!x.width&&!x.height)||
+                       (x.width==velocity51::W&&x.height==velocity51::H));
+       // A tag can revoke an earlier tag. Never retain an eOnlyValidNow
+       // pointer beyond the tagging call, even when it looks like a scene MV.
+       bool keep=r&&r->native&&full&&(t.lifecycle==sl::eValidUntilPresent||t.lifecycle==sl::eValidUntilEvaluate);
+       if(!keep && r && r->native)LOG_ONCE("Audit52: native input retained, tag %u lifetime %d region %u %u %u %u",unsigned(t.type),int(t.lifecycle),x.left,x.top,x.width,x.height);
+       auto native=keep?static_cast<ID3D12Resource*>(r->native):nullptr;
+       if(t.type==sl::kBufferTypeMotionVectors){entry.model.mv=native;entry.model.ms=keep?r->state:0;entry.region=x;}
+       if(t.type==sl::kBufferTypeDepth){entry.model.depth=native;entry.model.ds=keep?r->state:0;}
+    }
 }
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -182,7 +213,7 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport,const sl::DLSSOptions& 
 sl::Result Evaluate(sl::Feature feature,const sl::FrameToken& frame,const sl::BaseStructure** inputs,uint32_t count,sl::CommandBuffer* cmd){
     auto pass=Current();
     if(!pass.valid()||feature!=sl::kFeatureDLSS)return evaluate(feature,frame,inputs,count,cmd);
-    const sl::BaseStructure* mappedInputs[32]{};
+    const sl::BaseStructure* mappedInputs[33]{};
     sl::ViewportHandle mapped(kRightViewport);
     unsigned found=0;bool originalView=false;
     if(inputs && count<=32){
@@ -257,8 +288,31 @@ sl::Result Evaluate(sl::Feature feature,const sl::FrameToken& frame,const sl::Ba
       {Guard guard;const auto& e=Entry(pass);const auto& l=passes[(pass.seq-1)%32];LOGW("Stereo21 reject pass %llu eye %d viewport present %d constants %d options %d tags %u exposure %p left pass %llu exposure %p",(unsigned long long)pass.seq,pass.eye,int(originalView && found==1),int(e.constants),int(e.options),e.tags,e.exposure,(unsigned long long)l.pass.seq,l.exposure);}
       Fault("DLSS pass missing matching options, constants, resource tags or common exposure");
     }
+    // Only the right DLSS invocation gets a local tag. Do not mutate global
+    // tags, write into the engine's velocity surface or rebind any pipeline.
+    sl::Resource local51(sl::ResourceType::eTex2d,nullptr,uint32_t(velocity51::read));
+    sl::ResourceTag tag51(&local51,sl::kBufferTypeMotionVectors,sl::eValidUntilEvaluate);
+    if(valid && !discard && count<=32 && comp::g_copyFence && !GraphicsChanging()){
+        Guard guard;auto& e=Entry(pass);
+        auto changed=pool51.record((ID3D12GraphicsCommandList*)cmd,e.model,pass.seq,pass.eye,pass.epoch,
+                                   comp::g_copyFence->GetCompletedValue());
+        if(pass.eye==1){
+            static unsigned applied=0,seen=0;
+            applied+=changed?1:0;
+            if(++seen==300){
+                LOGI("Velocity51: %u/%u pairs used local animation vectors, last tile count %u",applied,seen,changed?pool51.plan.count:0u);
+                applied=seen=0;
+            }
+        }
+        if(changed){
+            local51.native=changed;tag51.extent=e.region;
+            mappedInputs[count++]=&tag51;
+            LOG_ONCE("Velocity51: right DLSS local motion active, original surfaces preserved");
+        }
+    }
     auto result=evaluate(feature,frame,(pass.eye==1 && found==1 && originalView)?mappedInputs:inputs,count,cmd);
     {Guard guard;auto& done=Entry(pass);
+      done.model={}; // tag lifetimes can end when evaluate returns
       done.evaluated=valid && !discard && !done.blocked && result==sl::Result::eOk;
       if(pass.eye==1 && found==1 && originalView){lastRightEvaluation=pass.seq;if(result==sl::Result::eOk)rightAllocated=true;}}
     if(result!=sl::Result::eOk)Fault("per-eye DLSS evaluation failed");
@@ -312,7 +366,10 @@ void BeginPass(){
         allowedPair=geometry?pass.seq:0;
         if(forgetOnNext49){history[0]={};history[1]={};forgetOnNext49=false;}
     }
-    if(allowedPair && pass.seq==allowedPair+uint64_t(pass.eye))allowed=pass;
+    if(allowedPair && pass.seq==allowedPair+uint64_t(pass.eye)){
+        allowed=pass;
+        Entry(pass); // establish the pass before any worker publishes tags
+    }
 }
 bool PassOK(uint64_t seq,uint32_t epoch,int eye){
     Guard guard;
@@ -320,7 +377,7 @@ bool PassOK(uint64_t seq,uint32_t epoch,int eye){
     return !Faulted() && entry.pass.valid() && entry.pass.seq==seq && entry.pass.epoch==epoch && entry.pass.eye==eye && entry.evaluated && !entry.blocked;
 }
 void NoteCopy(uint64_t seq,uint64_t fence){
-    Guard guard;lastCopySeq=seq;lastCopyFence=fence;
+    Guard guard;lastCopySeq=seq;lastCopyFence=fence;pool51.submitted(seq,fence);
 }
 void ReleaseInactive(){
     if(!ready || (g_set.vrMode==MODE_STEREO && !Faulted()) || !freeResources)return;

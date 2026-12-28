@@ -58,7 +58,7 @@ struct Profile {
     // Camera: offsets in metres and maximum walking interval in metres.
     // Windows use azimuth and elevation (radians), radius (m), size.
     // Actor labels keep local offsets in metres.
-    Item row[Count]={{.78868f,.25080f,-1.64996f,15.f},{-.49365f,.44290f,6.f,2.f},
+    Item row[Count]={{.78868f,.25080f,-1.64996f,6.f},{-.49365f,.44290f,6.f,2.f},
         {-.51061f,.19475f,6.f,2.f},{-.25339f,.44956f,6.f,1.55144f},{-.50495f,.27569f,6.f,1.12118f},
         {0,.50895f,0,.68f},{.10718f,.51434f,0,.80f},{.09958f,-.01225f,3.2f,1.f},{0,-.25f,3.2f,1.05f},{0,0,0,1}};
     float tilt=0.f;
@@ -121,7 +121,7 @@ inline void bound(Item& a,int id) {
     using std::clamp;
     if(id==Camera){
         a.x=clamp(a.x,-.90f,.90f); a.y=clamp(a.y,-.85f,.80f);
-        a.z=clamp(a.z,-4.45f,2.4f); a.size=clamp(a.size,15.f,30.f);
+        a.z=clamp(a.z,-4.45f,2.4f); a.size=clamp(a.size,6.f,30.f);
     }else if(id==TargetRing){
         a.x=clamp(a.x,-.15f,.15f);a.y=clamp(a.y,-.15f,.15f);
         a.z=0; a.size=clamp(a.size,.55f,1.60f);

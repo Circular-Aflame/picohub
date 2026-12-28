@@ -46,6 +46,11 @@ try{
         if(!$dll.Contains($mark)){throw "Build missing $mark"}
     }
     if($dll -match 'PRIVATE BENCH|Anchor49 |Fade49 |Align49 |R49 %|U49 %'){throw 'Simulator instrumentation leaked'}
+    & "$Toolchain\bin\g++.exe" -std=c++17 -O2 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -static "-I$pkg\overlay" "$PSScriptRoot\Velocity51.cpp" -o "$work\velocity51.exe" -ld3d12 -ldxgi -ldxguid
+    if($LASTEXITCODE){throw 'Velocity test build failed'}
+    & "$work\velocity51.exe"
+    if($LASTEXITCODE){throw 'Stereo motion or depth guard test failed'}
+    if(!$dll.Contains('Velocity51: right DLSS local motion active') -or $dll -match 'Stage51 enter|V51 tick|Temporal50|Flow50:|PH51seq|Lab50|Probe50|Motion50|PH51read|Anchor50 |R49 %'){throw 'Unexpected lab or missing velocity fix'}
     'PASS release markers and simulator exclusion'
     'PASS gameplay rates count new eye pairs only'
     'PASS synthetic quest logs distinguish host, guest and relay only'
